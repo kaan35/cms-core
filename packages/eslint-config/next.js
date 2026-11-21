@@ -59,6 +59,7 @@ export function nextConfig(tsconfigRootDir) {
           },
         ],
         "no-proto": "error",
+        "no-useless-assignment": "error",
         "no-restricted-properties": [
           "error",
           {
@@ -73,7 +74,8 @@ export function nextConfig(tsconfigRootDir) {
               "Direct __proto__ access is disallowed. Use Object.getPrototypeOf/setPrototypeOf or Map.",
           },
         ],
-        "no-restricted-imports": [
+        "no-restricted-imports": "off",
+        "@typescript-eslint/no-restricted-imports": [
           "error",
           {
             paths: [
@@ -82,8 +84,16 @@ export function nextConfig(tsconfigRootDir) {
                 message: "Do not import MongoDB in Next.js client packages.",
               },
               {
+                name: "redis",
+                message: "Do not import Redis in Next.js client packages.",
+              },
+              {
                 name: "ioredis",
                 message: "Do not import Redis in Next.js client packages.",
+              },
+              {
+                name: "@cms/db",
+                message: "Do not import @cms/db in Next.js client packages.",
               },
               {
                 name: "child_process",
@@ -107,6 +117,12 @@ export function nextConfig(tsconfigRootDir) {
                 group: ["../*", "../../*", "../../../*"],
                 message:
                   "Relative parent imports are restricted. Please use the '@/*' path alias instead.",
+              },
+              {
+                group: ["@cms/plugin-*-api", "@cms/plugin-*-api/*"],
+                allowTypeImports: true,
+                message:
+                  "Do not runtime-import backend plugin API packages in Next.js code. Use `import type` instead.",
               },
             ],
           },

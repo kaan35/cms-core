@@ -27,6 +27,7 @@ export default [
       "**/.next/**",
       "projects/**",
       "backups/**",
+      "scratch/**",
       "scripts/rules-fixtures/**",
     ],
   },
@@ -59,7 +60,7 @@ export default [
   },
   // 5. Test files protection: ban ad-hoc stubs and unauthorized test runners
   {
-    files: ["**/*.test.{ts,js}", "**/*.integration.{ts,js}"],
+    files: ["**/*.test.{ts,tsx,js,jsx}", "**/*.integration.{ts,tsx,js,jsx}"],
     rules: {
       "no-restricted-syntax": [
         "error",
@@ -88,11 +89,18 @@ export default [
   // 6. Production code safety: ban importing @cms/core/testing in production code
   {
     files: [
-      "packages/*/src/**/*.{ts,js}",
+      "packages/*/src/**/*.{ts,tsx,js,jsx}",
       "plugins/*/api/src/**/*.{ts,js}",
+      "plugins/*/admin/src/**/*.{ts,tsx,js,jsx}",
       "api/src/**/*.{ts,js}",
+      "admin/src/**/*.{ts,tsx,js,jsx}",
+      "client-template/src/**/*.{ts,tsx,js,jsx}",
     ],
-    ignores: ["**/*.test.ts", "**/*.integration.ts", "packages/core/src/testing/**"],
+    ignores: [
+      "**/*.test.{ts,tsx}",
+      "**/*.integration.{ts,tsx}",
+      "packages/core/src/testing/**",
+    ],
     rules: {
       "no-restricted-imports": [
         "error",

@@ -52,6 +52,7 @@ export function nodeConfig(tsconfigRootDir) {
           },
         ],
         "no-proto": "error",
+        "no-useless-assignment": "error",
         "no-restricted-properties": [
           "error",
           {

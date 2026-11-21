@@ -52,6 +52,7 @@ export function reactConfig(tsconfigRootDir) {
           },
         ],
         "no-proto": "error",
+        "no-useless-assignment": "error",
         "no-restricted-properties": [
           "error",
           {
@@ -66,7 +67,8 @@ export function reactConfig(tsconfigRootDir) {
               "Direct __proto__ access is disallowed. Use Object.getPrototypeOf/setPrototypeOf or Map.",
           },
         ],
-        "no-restricted-imports": [
+        "no-restricted-imports": "off",
+        "@typescript-eslint/no-restricted-imports": [
           "error",
           {
             paths: [
@@ -75,8 +77,16 @@ export function reactConfig(tsconfigRootDir) {
                 message: "Do not import MongoDB in frontend packages.",
               },
               {
+                name: "redis",
+                message: "Do not import Redis in frontend packages.",
+              },
+              {
                 name: "ioredis",
                 message: "Do not import Redis in frontend packages.",
+              },
+              {
+                name: "@cms/db",
+                message: "Do not import @cms/db in frontend packages.",
               },
               {
                 name: "child_process",
@@ -93,6 +103,14 @@ export function reactConfig(tsconfigRootDir) {
               {
                 name: "node:fs",
                 message: "Node fs cannot be used in client code.",
+              },
+            ],
+            patterns: [
+              {
+                group: ["@cms/plugin-*-api", "@cms/plugin-*-api/*"],
+                allowTypeImports: true,
+                message:
+                  "Do not runtime-import backend plugin API packages in frontend code. Use `import type` instead.",
               },
             ],
           },
