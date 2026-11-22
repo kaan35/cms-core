@@ -1,6 +1,7 @@
 import { PERMISSIONS } from "@cms/core";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { VaultController } from "./controllers/vaultController.js";
+import type { VaultMetaController } from "./controllers/vaultMetaController.js";
 import {
   CreateVaultItemSchema,
   GeneratePasswordSchema,
@@ -25,8 +26,19 @@ import {
   type VaultPreviewInput,
   type VaultQuery,
 } from "./domain/vault.rules.js";
+import {
+  InitVaultMetaSchema,
+  UpdateVaultMetaSchema,
+  VaultMetaResponseSchema,
+  type InitVaultMetaInput,
+  type UpdateVaultMetaInput,
+} from "./domain/vaultMeta.rules.js";
 
-export function registerVaultRoutes(app: FastifyInstance, controller: VaultController): void {
+export function registerVaultRoutes(
+  app: FastifyInstance,
+  controller: VaultController,
+  metaController?: VaultMetaController,
+): void {
   const authenticate = (req: FastifyRequest, reply: FastifyReply) =>
     typeof app.authenticate === "function" ? app.authenticate(req, reply) : Promise.resolve();
   const verifyCsrf = (req: FastifyRequest, reply: FastifyReply) =>
@@ -236,4 +248,50 @@ export function registerVaultRoutes(app: FastifyInstance, controller: VaultContr
     },
     controller.import.bind(controller),
   );
+
+  if (metaController) {
+    app.get(
+      "/vault/v2/meta",
+      {
+        schema: {
+          tags: ["Vault"],
+          summary: "Get zero-knowledge vault metadata for the authenticated user",
+          security: [{ cookieAuth: [] }],
+          response: { 200: VaultMetaResponseSchema },
+        },
+        preHandler: [authenticate, checkPermission(PERMISSIONS.VAULT.READ)],
+      },
+      metaController.getMeta.bind(metaController),
+    );
+
+    app.post<{ Body: InitVaultMetaInput }>(
+      "/vault/v2/meta/init",
+      {
+        schema: {
+          tags: ["Vault"],
+          summary: "Initialize zero-knowledge vault metadata for the authenticated user",
+          security: [{ cookieAuth: [] }, { csrfToken: [] }],
+          body: InitVaultMetaSchema,
+          response: { 201: VaultMetaResponseSchema },
+        },
+        preHandler: [authenticate, verifyCsrf, checkPermission(PERMISSIONS.VAULT.WRITE)],
+      },
+      metaController.initMeta.bind(metaController),
+    );
+
+    app.put<{ Body: UpdateVaultMetaInput }>(
+      "/vault/v2/meta",
+      {
+        schema: {
+          tags: ["Vault"],
+          summary: "Update zero-knowledge vault metadata with optimistic concurrency control",
+          security: [{ cookieAuth: [] }, { csrfToken: [] }],
+          body: UpdateVaultMetaSchema,
+          response: { 200: VaultMetaResponseSchema },
+        },
+        preHandler: [authenticate, verifyCsrf, checkPermission(PERMISSIONS.VAULT.WRITE)],
+      },
+      metaController.updateMeta.bind(metaController),
+    );
+  }
 }
