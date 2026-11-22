@@ -236,6 +236,28 @@ export class UserService {
       patch.passwordHash = await hashPassword(validated.password, this.saltRounds);
     }
 
+    const prevRoleIds = [...(user.roleIds || [])].sort();
+    const prevPermissions = [...(user.permissions || [])].sort();
+    const roleIdsChanged =
+      patch.roleIds !== undefined &&
+      (() => {
+        const nextRoleIds = [...patch.roleIds].sort();
+        return (
+          prevRoleIds.length !== nextRoleIds.length ||
+          prevRoleIds.some((roleId, idx) => roleId !== nextRoleIds[idx])
+        );
+      })();
+    const permissionsChanged =
+      patch.permissions !== undefined &&
+      (() => {
+        const nextPermissions = [...patch.permissions].sort();
+        return (
+          prevPermissions.length !== nextPermissions.length ||
+          prevPermissions.some((perm, idx) => perm !== nextPermissions[idx])
+        );
+      })();
+    const rolesOrPermissionsChanged = roleIdsChanged || permissionsChanged;
+
     const updated = await this.usersRepo.update(id, patch);
     if (!updated) {
       throw new NotFoundError("User not found");
@@ -286,6 +308,33 @@ export class UserService {
         userId: user.id,
         actorId,
       });
+    }
+
+    if (rolesOrPermissionsChanged && validated.status !== "suspended") {
+      if (!validated.password) {
+        await this.sessionsRepo.revokeByUserId(id, actorId, "role_changed");
+        await this.hooks.emit(EVENTS.AUTH.SESSION_REVOKED, {
+          userId: id,
+          actorId,
+          reason: "role_changed",
+        });
+        this.logger.info("Revoked all sessions for user after role or permission change", {
+          userId: id,
+          actorId,
+        });
+      }
+
+      if (this.apiTokensRepo && this.cache) {
+        const userTokens = await this.apiTokensRepo.findByUserId(id);
+        if (userTokens.length > 0) {
+          const keys = userTokens
+            .filter((t) => t.tokenHash)
+            .map((t) => `cms:auth:token:${t.tokenHash}`);
+          if (keys.length > 0) {
+            await this.cache.del(...keys);
+          }
+        }
+      }
     }
 
     if (validated.status === "suspended") {

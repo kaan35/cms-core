@@ -6,6 +6,7 @@ export type SessionRevokeReason =
   | "logout"
   | "user_suspended"
   | "password_changed"
+  | "role_changed"
   | "admin_revoked"
   | "self_revoked"
   | "expired"

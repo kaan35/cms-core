@@ -199,8 +199,19 @@ export async function registerAuthPlugin(
 
   const tokenSecret =
     config.getOrDefault("TOKEN_ENCRYPTION_SECRET", "") ||
-    config.getOrDefault("VAULT_SECRET", "") ||
-    jwtSecret;
+    process.env["TOKEN_ENCRYPTION_SECRET"] ||
+    "";
+  if (!tokenSecret || tokenSecret.length < 32) {
+    throw new Error(
+      "TOKEN_ENCRYPTION_SECRET is required and must be at least 32 characters long. Boot failed.",
+    );
+  }
+  const vaultSecret = config.getOrDefault("VAULT_SECRET", "") || process.env["VAULT_SECRET"] || "";
+  if (tokenSecret === jwtSecret || (vaultSecret && tokenSecret === vaultSecret)) {
+    throw new Error(
+      "TOKEN_ENCRYPTION_SECRET must be cryptographically independent from JWT_SECRET and VAULT_SECRET. Boot failed.",
+    );
+  }
   const tokenEncryptionKey = deriveTokenKey(tokenSecret);
   const apiTokenPrefix = config.getOrDefault("API_TOKEN_PREFIX", "cms_token_");
   const apiTokenService = new ApiTokenService(

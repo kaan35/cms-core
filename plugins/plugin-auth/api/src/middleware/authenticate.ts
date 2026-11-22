@@ -75,17 +75,17 @@ export function createAuthenticateMiddleware(
       const userEffectivePerms = Array.from(new Set([...rolePermissions, ...directPermissions]));
 
       if (isApiToken) {
-        if (initialPermissions.includes("*")) {
-          permissions = userEffectivePerms.length > 0 ? userEffectivePerms : ["*"];
+        if (userEffectivePerms.length === 0) {
+          permissions = [];
+        } else if (initialPermissions.includes("*")) {
+          permissions = userEffectivePerms;
+        } else if (userEffectivePerms.includes("*")) {
+          permissions = initialPermissions;
         } else {
-          if (userEffectivePerms.includes("*") || userEffectivePerms.length === 0) {
-            permissions = initialPermissions;
-          } else {
-            permissions = initialPermissions.filter((s) => userEffectivePerms.includes(s));
-          }
+          permissions = initialPermissions.filter((s) => userEffectivePerms.includes(s));
         }
       } else {
-        permissions = Array.from(new Set([...permissions, ...userEffectivePerms]));
+        permissions = userEffectivePerms;
       }
     }
 

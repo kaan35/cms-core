@@ -217,6 +217,7 @@ async function setupTestApp(envOverrides: Record<string, string> = {}) {
   const db = makeInMemoryDb();
   const config = new ConfigService({
     JWT_SECRET: "test-super-secret-key-32-chars-long",
+    TOKEN_ENCRYPTION_SECRET: "test-token-encryption-secret-32-chars-long",
     LOG_LEVEL: "error",
     NODE_ENV: "test",
     ...envOverrides,
@@ -1353,6 +1354,183 @@ describe("plugin-auth routes & workflows", () => {
       payload: { name: "Nested Token", scopes: ["*"] },
     });
     assert.equal(tokenCreateTokenRes.statusCode, 403);
+
+    await app.close();
+  });
+
+  it("adversarial: registerAuthPlugin fails closed when TOKEN_ENCRYPTION_SECRET is missing, short, or reuses JWT_SECRET/VAULT_SECRET", async () => {
+    const prevTokenSecret = process.env["TOKEN_ENCRYPTION_SECRET"];
+    const prevVaultSecret = process.env["VAULT_SECRET"];
+    delete process.env["TOKEN_ENCRYPTION_SECRET"];
+    delete process.env["VAULT_SECRET"];
+
+    try {
+      await assert.rejects(
+        () => setupTestApp({ TOKEN_ENCRYPTION_SECRET: "" }),
+        /TOKEN_ENCRYPTION_SECRET is required and must be at least 32 characters long/,
+      );
+
+      await assert.rejects(
+        () => setupTestApp({ TOKEN_ENCRYPTION_SECRET: "too-short-secret" }),
+        /TOKEN_ENCRYPTION_SECRET is required and must be at least 32 characters long/,
+      );
+
+      await assert.rejects(
+        () =>
+          setupTestApp({
+            JWT_SECRET: "test-super-secret-key-32-chars-long",
+            TOKEN_ENCRYPTION_SECRET: "test-super-secret-key-32-chars-long",
+          }),
+        /TOKEN_ENCRYPTION_SECRET must be cryptographically independent from JWT_SECRET and VAULT_SECRET/,
+      );
+
+      await assert.rejects(
+        () =>
+          setupTestApp({
+            VAULT_SECRET: "shared-vault-secret-32-chars-long-value",
+            TOKEN_ENCRYPTION_SECRET: "shared-vault-secret-32-chars-long-value",
+          }),
+        /TOKEN_ENCRYPTION_SECRET must be cryptographically independent from JWT_SECRET and VAULT_SECRET/,
+      );
+    } finally {
+      if (prevTokenSecret !== undefined) {
+        process.env["TOKEN_ENCRYPTION_SECRET"] = prevTokenSecret;
+      } else {
+        delete process.env["TOKEN_ENCRYPTION_SECRET"];
+      }
+      if (prevVaultSecret !== undefined) {
+        process.env["VAULT_SECRET"] = prevVaultSecret;
+      } else {
+        delete process.env["VAULT_SECRET"];
+      }
+    }
+  });
+
+  it("adversarial: downgrading an admin user to an empty-permissions role revokes active sessions and denies previously issued API tokens", async () => {
+    const { app } = await setupTestApp();
+
+    // 1. Setup primary admin
+    const setupRes = await app.inject({
+      method: "POST",
+      url: "/auth/setup",
+      payload: { email: "admin@example.com", password: "AdminPassword123" },
+    });
+    assert.equal(setupRes.statusCode, 201);
+    const adminToken = setupRes.cookies.find((c) => c.name === "token")!.value;
+    const adminCsrf = setupRes.cookies.find((c) => c.name === "csrfToken")!.value;
+
+    // 2. Create a second admin user to downgrade
+    const createTargetRes = await app.inject({
+      method: "POST",
+      url: "/users",
+      cookies: { token: adminToken, csrfToken: adminCsrf },
+      headers: { "x-csrf-token": adminCsrf },
+      payload: {
+        email: "target-admin@example.com",
+        name: "Target Admin",
+        password: "TargetPassword123",
+        role: "admin",
+      },
+    });
+    assert.equal(createTargetRes.statusCode, 201);
+    const targetUserId = (JSON.parse(createTargetRes.body) as { user: { id: string } }).user.id;
+
+    // 3. Target admin logs in
+    const targetLoginRes = await app.inject({
+      method: "POST",
+      url: "/auth/login",
+      payload: { email: "target-admin@example.com", password: "TargetPassword123" },
+    });
+    assert.equal(targetLoginRes.statusCode, 200);
+    const targetJwt = targetLoginRes.cookies.find((c) => c.name === "token")!.value;
+    const targetCsrf = targetLoginRes.cookies.find((c) => c.name === "csrfToken")!.value;
+
+    // 4. Target admin creates both a wildcard API token and a scoped API token
+    const wildcardTokenRes = await app.inject({
+      method: "POST",
+      url: "/auth/tokens",
+      cookies: { token: targetJwt, csrfToken: targetCsrf },
+      headers: { "x-csrf-token": targetCsrf },
+      payload: { name: "Wildcard Token", scopes: ["*"] },
+    });
+    assert.equal(wildcardTokenRes.statusCode, 201);
+    const wildcardApiToken = (wildcardTokenRes.json() as { token: string }).token;
+
+    const scopedTokenRes = await app.inject({
+      method: "POST",
+      url: "/auth/tokens",
+      cookies: { token: targetJwt, csrfToken: targetCsrf },
+      headers: { "x-csrf-token": targetCsrf },
+      payload: { name: "Scoped Token", scopes: [PERMISSIONS.USERS.READ] },
+    });
+    assert.equal(scopedTokenRes.statusCode, 201);
+    const scopedApiToken = (scopedTokenRes.json() as { token: string }).token;
+
+    // Verify all three credentials work before downgrade
+    const beforeJwtRes = await app.inject({
+      method: "GET",
+      url: "/users",
+      cookies: { token: targetJwt },
+    });
+    assert.equal(beforeJwtRes.statusCode, 200);
+
+    const beforeWildcardRes = await app.inject({
+      method: "GET",
+      url: "/users",
+      headers: { authorization: `Bearer ${wildcardApiToken}` },
+    });
+    assert.equal(beforeWildcardRes.statusCode, 200);
+
+    const beforeScopedRes = await app.inject({
+      method: "GET",
+      url: "/users",
+      headers: { authorization: `Bearer ${scopedApiToken}` },
+    });
+    assert.equal(beforeScopedRes.statusCode, 200);
+
+    // 5. Primary admin creates a role with empty permissions and downgrades target admin
+    const emptyRoleRes = await app.inject({
+      method: "POST",
+      url: "/roles",
+      cookies: { token: adminToken, csrfToken: adminCsrf },
+      headers: { "x-csrf-token": adminCsrf },
+      payload: { name: "restricted-guest", permissions: [] },
+    });
+    assert.equal(emptyRoleRes.statusCode, 201);
+    const emptyRoleId = (JSON.parse(emptyRoleRes.body) as { role: { id: string } }).role.id;
+
+    const downgradeRes = await app.inject({
+      method: "PUT",
+      url: `/users/${targetUserId}`,
+      cookies: { token: adminToken, csrfToken: adminCsrf },
+      headers: { "x-csrf-token": adminCsrf },
+      payload: { roleIds: [emptyRoleId], permissions: [] },
+    });
+    assert.equal(downgradeRes.statusCode, 200);
+
+    // 6. Wildcard API token must immediately receive 403 Forbidden (never retain ["*"])
+    const afterWildcardRes = await app.inject({
+      method: "GET",
+      url: "/users",
+      headers: { authorization: `Bearer ${wildcardApiToken}` },
+    });
+    assert.equal(afterWildcardRes.statusCode, 403);
+
+    // 7. Scoped API token must immediately receive 403 Forbidden
+    const afterScopedRes = await app.inject({
+      method: "GET",
+      url: "/users",
+      headers: { authorization: `Bearer ${scopedApiToken}` },
+    });
+    assert.equal(afterScopedRes.statusCode, 403);
+
+    // 8. Active JWT session must be immediately revoked (401 Unauthorized)
+    const afterJwtRes = await app.inject({
+      method: "GET",
+      url: "/users",
+      cookies: { token: targetJwt },
+    });
+    assert.equal(afterJwtRes.statusCode, 401);
 
     await app.close();
   });
