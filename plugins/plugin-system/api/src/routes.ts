@@ -37,7 +37,7 @@ export function registerSystemRoutes(app: FastifyInstance, controller: SystemCon
         security: [{ cookieAuth: [] }],
         response: { 200: PluginsListResponseSchema },
       },
-      preHandler: [authenticate],
+      preHandler: [authenticate, checkPermission(SYSTEM_PERMISSIONS.PLUGINS_READ)],
     },
     controller.listPlugins.bind(controller),
   );
@@ -113,7 +113,7 @@ export function registerSystemRoutes(app: FastifyInstance, controller: SystemCon
         security: [{ cookieAuth: [] }],
         response: { 200: SystemStatsResponseSchema },
       },
-      preHandler: [authenticate],
+      preHandler: [authenticate, checkPermission(SYSTEM_PERMISSIONS.SETTINGS_READ)],
     },
     controller.getStats.bind(controller),
   );

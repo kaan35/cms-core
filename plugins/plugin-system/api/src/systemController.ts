@@ -60,9 +60,16 @@ export class SystemController {
     const user = request.user;
     const permissions = user?.permissions || [];
     const isApiToken = Boolean(user?.sessionId?.startsWith("api-token:"));
-    const hasAuditRead =
-      (permissions.includes("*") || permissions.includes(SYSTEM_PERMISSIONS.AUDIT_LOG_READ)) &&
-      !isApiToken;
+    const hasExplicitAuditRead =
+      permissions.includes("*") || permissions.includes(SYSTEM_PERMISSIONS.AUDIT_LOG_READ);
+
+    if (isApiToken && !hasExplicitAuditRead) {
+      return reply.status(403).send({
+        error: `Forbidden: missing required permission (${SYSTEM_PERMISSIONS.AUDIT_LOG_READ})`,
+      });
+    }
+
+    const hasAuditRead = hasExplicitAuditRead && !isApiToken;
 
     const query = request.query;
     const { page, limit } = parsePaginationQuery(query);

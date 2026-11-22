@@ -355,4 +355,150 @@ describe("plugin-system routes & workflows", () => {
 
     await app.close();
   });
+
+  it("RBAC guards: GET /plugins and GET /system/stats reject authenticated users missing required permissions with 403", async () => {
+    const { app, adminAuth } = await setupTestApp();
+
+    // Create a non-admin role without system:plugins:read or system:settings:read
+    const roleRes = await app.inject({
+      method: "POST",
+      url: "/roles",
+      cookies: adminAuth.cookies,
+      headers: adminAuth.headers,
+      payload: { name: "limited-viewer", permissions: ["pages:read"] },
+    });
+    assert.equal(roleRes.statusCode, 201);
+    const roleId = (JSON.parse(roleRes.body) as { role: { id: string } }).role.id;
+
+    const userRes = await app.inject({
+      method: "POST",
+      url: "/users",
+      cookies: adminAuth.cookies,
+      headers: adminAuth.headers,
+      payload: {
+        email: "viewer@example.com",
+        password: "ViewerPassword123",
+        roleIds: [roleId],
+      },
+    });
+    assert.equal(userRes.statusCode, 201);
+
+    const loginRes = await app.inject({
+      method: "POST",
+      url: "/auth/login",
+      payload: { email: "viewer@example.com", password: "ViewerPassword123" },
+    });
+    assert.equal(loginRes.statusCode, 200);
+    const viewerToken = loginRes.cookies.find((c) => c.name === "token")?.value ?? "";
+    const viewerCookies = { token: viewerToken };
+
+    const pluginsRes = await app.inject({
+      method: "GET",
+      url: "/plugins",
+      cookies: viewerCookies,
+    });
+    assert.equal(pluginsRes.statusCode, 403);
+
+    const statsRes = await app.inject({
+      method: "GET",
+      url: "/system/stats",
+      cookies: viewerCookies,
+    });
+    assert.equal(statsRes.statusCode, 403);
+
+    // Admin with wildcard permissions can access both endpoints
+    const adminPluginsRes = await app.inject({
+      method: "GET",
+      url: "/plugins",
+      cookies: adminAuth.cookies,
+    });
+    assert.equal(adminPluginsRes.statusCode, 200);
+
+    const adminStatsRes = await app.inject({
+      method: "GET",
+      url: "/system/stats",
+      cookies: adminAuth.cookies,
+    });
+    assert.equal(adminStatsRes.statusCode, 200);
+
+    await app.close();
+  });
+
+  it("Audit log: API tokens require system:audit-log:read and remain scoped to their owner", async () => {
+    const { app, adminAuth, db } = await setupTestApp();
+
+    const adminUser = (await db
+      .collection("cms_users")
+      .findOne({ email: "admin@example.com" })) as { id: string } | null;
+    assert.ok(adminUser?.id);
+    const adminId = adminUser.id;
+
+    const auditCol = db.collection("cms_audit_log");
+    const adminOwnLogId = "log-admin-own-entry";
+    const otherUserLogId = "log-other-user-entry";
+
+    await auditCol.insertOne({
+      id: adminOwnLogId,
+      event: "pages.created",
+      actorId: adminId,
+      actorType: "user",
+      status: "success",
+      data: { pageTitle: "Admin Page" },
+      createdAt: new Date(),
+    });
+
+    await auditCol.insertOne({
+      id: otherUserLogId,
+      event: "pages.created",
+      actorId: "other-user-uuid",
+      actorType: "user",
+      status: "success",
+      data: { pageTitle: "Other User Page" },
+      createdAt: new Date(),
+    });
+
+    // 1. API token without system:audit-log:read is rejected with 403
+    const blogTokenRes = await app.inject({
+      method: "POST",
+      url: "/auth/tokens",
+      cookies: adminAuth.cookies,
+      headers: adminAuth.headers,
+      payload: { name: "Blog Reader Token", scopes: ["blog:read"] },
+    });
+    assert.equal(blogTokenRes.statusCode, 201);
+    const blogToken = (JSON.parse(blogTokenRes.body) as { token: string }).token;
+
+    const forbiddenAuditRes = await app.inject({
+      method: "GET",
+      url: "/audit-log",
+      headers: { authorization: `Bearer ${blogToken}` },
+    });
+    assert.equal(forbiddenAuditRes.statusCode, 403);
+
+    // 2. API token with system:audit-log:read is allowed, but strictly scoped to its owner
+    const auditTokenRes = await app.inject({
+      method: "POST",
+      url: "/auth/tokens",
+      cookies: adminAuth.cookies,
+      headers: adminAuth.headers,
+      payload: { name: "Audit Reader Token", scopes: ["system:audit-log:read"] },
+    });
+    assert.equal(auditTokenRes.statusCode, 201);
+    const auditToken = (JSON.parse(auditTokenRes.body) as { token: string }).token;
+
+    const scopedAuditRes = await app.inject({
+      method: "GET",
+      url: "/audit-log?actorId=other-user-uuid",
+      headers: { authorization: `Bearer ${auditToken}` },
+    });
+    assert.equal(scopedAuditRes.statusCode, 200);
+    const scopedBody = JSON.parse(scopedAuditRes.body) as {
+      data: Array<{ id: string; actorId?: string }>;
+    };
+    assert.ok(scopedBody.data.some((entry) => entry.id === adminOwnLogId));
+    assert.ok(!scopedBody.data.some((entry) => entry.id === otherUserLogId));
+    assert.ok(scopedBody.data.every((entry) => entry.actorId === adminId));
+
+    await app.close();
+  });
 });
