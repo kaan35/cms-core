@@ -11,9 +11,11 @@ export function createVerifyCsrfMiddleware(cookiePrefix = "") {
     }
 
     const cookieCsrf =
-      request.cookies[csrfCookieName] ||
+      request.cookies?.[csrfCookieName] ||
       (!cookiePrefix
-        ? request.cookies["csrfToken"] || request.cookies["csrf_token"] || request.cookies["_csrf"]
+        ? request.cookies?.["csrfToken"] ||
+          request.cookies?.["csrf_token"] ||
+          request.cookies?.["_csrf"]
         : undefined);
     const headerCsrf = request.headers["x-csrf-token"] || request.headers["x-xsrf-token"];
 
