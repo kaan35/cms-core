@@ -70,12 +70,10 @@ async function handleMcp(
   const apiUrl = process.env["CMS_API_URL"] || `${protocol}://${host}`;
 
   // Ensure Accept header satisfies MCP Streamable HTTP spec (application/json + text/event-stream)
-  const incomingAccept = request.headers.accept;
-  if (
-    !incomingAccept ||
-    incomingAccept === "*/*" ||
-    !incomingAccept.includes("text/event-stream")
-  ) {
+  const incomingAccept = (request.headers.accept ?? "").toLowerCase();
+  const hasJson = incomingAccept.includes("application/json");
+  const hasSse = incomingAccept.includes("text/event-stream");
+  if (!hasJson || !hasSse) {
     request.raw.headers["accept"] = "application/json, text/event-stream";
   }
 

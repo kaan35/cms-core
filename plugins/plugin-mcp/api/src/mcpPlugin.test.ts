@@ -381,4 +381,132 @@ describe("MCP Plugin Suite", () => {
       }
     }
   });
+
+  it("normalizes Accept header when only text/event-stream is provided", async () => {
+    const prevKey = process.env["CMS_API_KEY"];
+    process.env["CMS_API_KEY"] = "test-api-key";
+    try {
+      const app = Fastify();
+      await registerMcpPlugin(app, {} as CoreServices);
+
+      const response = await app.inject({
+        method: "POST",
+        url: "/api/mcp",
+        headers: {
+          authorization: "Bearer test-api-key",
+          "content-type": "application/json",
+          accept: "text/event-stream",
+        },
+        payload: {
+          jsonrpc: "2.0",
+          id: 20,
+          method: "initialize",
+          params: {
+            protocolVersion: "2024-11-05",
+            capabilities: {},
+            clientInfo: { name: "test-client", version: "1.0.0" },
+          },
+        },
+      });
+
+      assert.strictEqual(response.statusCode, 200);
+      const dataLine = response.body.split("\n").find((line: string) => line.startsWith("data: "));
+      const payloadStr = dataLine ? dataLine.slice(6).trim() : response.body;
+      const body = JSON.parse(payloadStr);
+      assert.strictEqual(body.jsonrpc, "2.0");
+      assert.strictEqual(body.id, 20);
+      assert.ok(body.result, "Should return initialize result");
+    } finally {
+      if (prevKey === undefined) {
+        delete process.env["CMS_API_KEY"];
+      } else {
+        process.env["CMS_API_KEY"] = prevKey;
+      }
+    }
+  });
+
+  it("normalizes Accept header when only application/json is provided", async () => {
+    const prevKey = process.env["CMS_API_KEY"];
+    process.env["CMS_API_KEY"] = "test-api-key";
+    try {
+      const app = Fastify();
+      await registerMcpPlugin(app, {} as CoreServices);
+
+      const response = await app.inject({
+        method: "POST",
+        url: "/api/mcp",
+        headers: {
+          authorization: "Bearer test-api-key",
+          "content-type": "application/json",
+          accept: "application/json",
+        },
+        payload: {
+          jsonrpc: "2.0",
+          id: 21,
+          method: "initialize",
+          params: {
+            protocolVersion: "2024-11-05",
+            capabilities: {},
+            clientInfo: { name: "test-client", version: "1.0.0" },
+          },
+        },
+      });
+
+      assert.strictEqual(response.statusCode, 200);
+      const dataLine = response.body.split("\n").find((line: string) => line.startsWith("data: "));
+      const payloadStr = dataLine ? dataLine.slice(6).trim() : response.body;
+      const body = JSON.parse(payloadStr);
+      assert.strictEqual(body.jsonrpc, "2.0");
+      assert.strictEqual(body.id, 21);
+      assert.ok(body.result, "Should return initialize result");
+    } finally {
+      if (prevKey === undefined) {
+        delete process.env["CMS_API_KEY"];
+      } else {
+        process.env["CMS_API_KEY"] = prevKey;
+      }
+    }
+  });
+
+  it("normalizes Accept header when omitted completely", async () => {
+    const prevKey = process.env["CMS_API_KEY"];
+    process.env["CMS_API_KEY"] = "test-api-key";
+    try {
+      const app = Fastify();
+      await registerMcpPlugin(app, {} as CoreServices);
+
+      const response = await app.inject({
+        method: "POST",
+        url: "/api/mcp",
+        headers: {
+          authorization: "Bearer test-api-key",
+          "content-type": "application/json",
+        },
+        payload: {
+          jsonrpc: "2.0",
+          id: 22,
+          method: "initialize",
+          params: {
+            protocolVersion: "2024-11-05",
+            capabilities: {},
+            clientInfo: { name: "test-client", version: "1.0.0" },
+          },
+        },
+      });
+
+      assert.strictEqual(response.statusCode, 200);
+      const dataLine = response.body.split("\n").find((line: string) => line.startsWith("data: "));
+      const payloadStr = dataLine ? dataLine.slice(6).trim() : response.body;
+      const body = JSON.parse(payloadStr);
+      assert.strictEqual(body.jsonrpc, "2.0");
+      assert.strictEqual(body.id, 22);
+      assert.ok(body.result, "Should return initialize result");
+    } finally {
+      if (prevKey === undefined) {
+        delete process.env["CMS_API_KEY"];
+      } else {
+        process.env["CMS_API_KEY"] = prevKey;
+      }
+    }
+  });
 });
