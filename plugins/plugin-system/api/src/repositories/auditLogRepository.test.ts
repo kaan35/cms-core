@@ -1,7 +1,8 @@
+import type { FindOptions, ICollection, IDatabase } from "@cms/core";
 import { createInMemoryDb } from "@cms/core/testing";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { AuditLogRepository } from "./auditLogRepository.js";
+import { AuditLogRepository, buildAuditSearchQuery } from "./auditLogRepository.js";
 
 describe("AuditLogRepository", () => {
   it("creates and paginates audit log entries", async () => {
@@ -29,6 +30,72 @@ describe("AuditLogRepository", () => {
 
     const page1 = await repo.list(0, 1);
     assert.equal(page1.length, 1);
+
+    const page2 = await repo.list(1, 1);
+    assert.equal(page2.length, 1);
+    assert.notEqual(page1[0]?.id, page2[0]?.id);
+  });
+
+  it("pushes search, sort, skip, and limit to the database without full-collection scans", async () => {
+    const baseDb = createInMemoryDb();
+    const findCalls: Array<{
+      filter: Record<string, unknown> | undefined;
+      options: FindOptions | undefined;
+    }> = [];
+    const countCalls: Array<Record<string, unknown> | undefined> = [];
+
+    const spyDb: IDatabase = {
+      collection<T extends Record<string, unknown>>(name: string): ICollection<T> {
+        const inner = baseDb.collection<T>(name);
+        return {
+          insertOne: (doc) => inner.insertOne(doc),
+          insertMany: (docs) => inner.insertMany(docs),
+          findOne: (filter) => inner.findOne(filter),
+          find: (filter?: Record<string, unknown>, options?: FindOptions) => {
+            findCalls.push({ filter, options });
+            return inner.find(filter, options);
+          },
+          updateOne: (filter, update, options) => inner.updateOne(filter, update, options),
+          updateMany: (filter, update, options) => inner.updateMany(filter, update, options),
+          deleteOne: (filter) => inner.deleteOne(filter),
+          deleteMany: (filter) => inner.deleteMany(filter),
+          countDocuments: (filter?: Record<string, unknown>) => {
+            countCalls.push(filter);
+            return inner.countDocuments(filter);
+          },
+          createIndex: (spec, options) => inner.createIndex(spec, options),
+        };
+      },
+      isAlive: () => baseDb.isAlive(),
+      connect: () => baseDb.connect(),
+      disconnect: () => baseDb.disconnect(),
+    };
+
+    const repo = new AuditLogRepository(spyDb);
+    await repo.create({
+      event: "mcp.tool_executed",
+      actorId: "agent-1",
+      actorType: "agent",
+      data: { toolName: "list_pages", tokenName: "Copilot" },
+    });
+
+    const listResults = await repo.list(10, 25, "mcp:list_pages", undefined, {
+      actorType: "agent",
+    });
+    assert.equal(listResults.length, 0);
+    assert.equal(findCalls.length, 1);
+    assert.ok(findCalls[0]?.filter && Object.keys(findCalls[0].filter).length > 0);
+    assert.deepEqual(findCalls[0]?.options, {
+      sort: { createdAt: -1 },
+      skip: 10,
+      limit: 25,
+    });
+
+    const total = await repo.count("mcp:list_pages", undefined, { actorType: "agent" });
+    assert.equal(total, 1);
+    assert.equal(findCalls.length, 1, "count() must never call collection.find()");
+    assert.equal(countCalls.length, 1);
+    assert.ok(countCalls[0] && Object.keys(countCalls[0]).length > 0);
   });
 
   it("filters audit logs by query including colon prefixes and synthesized tool badges", async () => {
@@ -55,7 +122,6 @@ describe("AuditLogRepository", () => {
       data: { title: "Hello World", userEmail: "author@example.com" },
     });
 
-    // Match exact and colon prefix for MCP
     const mcpSearch = await repo.list(0, 50, "mcp");
     assert.equal(mcpSearch.length, 1);
 
@@ -65,6 +131,9 @@ describe("AuditLogRepository", () => {
 
     const toolBadgeSearch = await repo.list(0, 50, "mcp:list_pages");
     assert.equal(toolBadgeSearch.length, 1);
+
+    const dotBadgeSearch = await repo.list(0, 50, "mcp.list_pages");
+    assert.equal(dotBadgeSearch.length, 1);
 
     const rawToolSearch = await repo.list(0, 50, "list_pages");
     assert.equal(rawToolSearch.length, 1);
@@ -103,7 +172,6 @@ describe("AuditLogRepository", () => {
       actorType: "user",
     });
 
-    // Simulating context where "test 1" matches tok-uuid-test1
     const test1Context = {
       matchedTokenIds: new Set(["tok-uuid-test1", "api-token:tok-uuid-test1"]),
     };
@@ -114,7 +182,6 @@ describe("AuditLogRepository", () => {
     const test1Count = await repo.count("test 1", test1Context);
     assert.equal(test1Count, 1);
 
-    // Simulating context where "admin@test.com" matches user-uuid-admin
     const adminContext = {
       matchedActorIds: new Set(["user-uuid-admin"]),
     };
@@ -123,7 +190,7 @@ describe("AuditLogRepository", () => {
     assert.equal(adminResults[0]?.actorId, "user-uuid-admin");
   });
 
-  it("filters audit logs by timestamp and formatted date in client timezone", async () => {
+  it("filters audit logs by ISO date prefix (YYYY-MM-DD) at the database level", async () => {
     const db = createInMemoryDb();
     const repo = new AuditLogRepository(db);
 
@@ -133,37 +200,23 @@ describe("AuditLogRepository", () => {
       actorType: "user",
     });
 
-    // Manually set createdAt to a known UTC timestamp: 2026-10-18T21:44:00.000Z
-    // In Europe/Istanbul (UTC+3), this is Oct 19, 2026, 12:44 AM (or 00:44 in 24h)
     const knownDate = new Date("2026-10-18T21:44:00.000Z");
-    doc.createdAt = knownDate;
     await db
       .collection("cms_audit_log")
       .updateOne({ id: doc.id }, { $set: { createdAt: knownDate } });
 
-    const tzContext = {
-      timeZone: "Europe/Istanbul",
-    };
+    const matched = await repo.list(0, 50, "2026-10-18");
+    assert.equal(matched.length, 1);
+    assert.equal(matched[0]?.event, "blog.updated");
 
-    // 1. Search by local 12-hour time: "12:44"
-    const resultsTime = await repo.list(0, 50, "12:44", tzContext);
-    assert.equal(resultsTime.length, 1);
-    assert.equal(resultsTime[0]?.event, "blog.updated");
+    const matchedCount = await repo.count("2026-10-18");
+    assert.equal(matchedCount, 1);
 
-    // 2. Search by month and day: "Oct 19"
-    const resultsDate = await repo.list(0, 50, "Oct 19", tzContext);
-    assert.equal(resultsDate.length, 1);
-
-    // 3. Search by 24h format: "00:44"
-    const results24h = await repo.list(0, 50, "00:44", tzContext);
-    assert.equal(results24h.length, 1);
-
-    // 4. Search count
-    const countTime = await repo.count("12:44", tzContext);
-    assert.equal(countTime, 1);
+    const otherDay = await repo.list(0, 50, "2026-10-19");
+    assert.equal(otherDay.length, 0);
   });
 
-  it("filters audit logs using DB-level structured filter options", async () => {
+  it("filters audit logs using DB-level structured filter options and combined search", async () => {
     const db = createInMemoryDb();
     const repo = new AuditLogRepository(db);
 
@@ -201,16 +254,13 @@ describe("AuditLogRepository", () => {
       data: { reason: "disk full" },
     });
 
-    // 1. Filter by actorId
     const byActor = await repo.list(0, 50, undefined, undefined, { actorId: "user-1" });
     assert.equal(byActor.length, 1);
     assert.equal(byActor[0]?.id, docUser.id);
 
-    // 2. Filter by actorType
     const byActorType = await repo.list(0, 50, undefined, undefined, { actorType: "agent" });
     assert.equal(byActorType.length, 2);
 
-    // 3. Filter by tokenId (prefixed and clean)
     const byTokenClean = await repo.list(0, 50, undefined, undefined, { tokenId: "tok-agent-1" });
     assert.equal(byTokenClean.length, 1);
     assert.equal(byTokenClean[0]?.id, docAgent1.id);
@@ -221,7 +271,6 @@ describe("AuditLogRepository", () => {
     assert.equal(byTokenPrefixed.length, 1);
     assert.equal(byTokenPrefixed[0]?.id, docAgent2.id);
 
-    // 4. Filter by status
     const byStatusDenied = await repo.list(0, 50, undefined, undefined, {
       status: "access_denied",
     });
@@ -232,7 +281,6 @@ describe("AuditLogRepository", () => {
     assert.equal(byStatusError.length, 1);
     assert.equal(byStatusError[0]?.id, docSystem.id);
 
-    // 5. Filter by toolName (matches both data.toolName and data.tool)
     const byTool1 = await repo.list(0, 50, undefined, undefined, { toolName: "list_pages" });
     assert.equal(byTool1.length, 1);
     assert.equal(byTool1[0]?.id, docAgent1.id);
@@ -241,19 +289,16 @@ describe("AuditLogRepository", () => {
     assert.equal(byTool2.length, 1);
     assert.equal(byTool2[0]?.id, docAgent2.id);
 
-    // 6. Filter by event
     const byEvent = await repo.list(0, 50, undefined, undefined, { event: "system.backup_failed" });
     assert.equal(byEvent.length, 1);
     assert.equal(byEvent[0]?.id, docSystem.id);
 
-    // 7. Count with filter
     const countAgents = await repo.count(undefined, undefined, { actorType: "agent" });
     assert.equal(countAgents, 2);
 
     const countErrors = await repo.count(undefined, undefined, { status: "error" });
     assert.equal(countErrors, 1);
 
-    // 8. Search combined with filter
     const searchWithFilter = await repo.list(0, 50, "list_pages", undefined, {
       actorType: "agent",
     });
@@ -263,7 +308,6 @@ describe("AuditLogRepository", () => {
     const searchCountWithFilter = await repo.count("list_pages", undefined, { actorType: "agent" });
     assert.equal(searchCountWithFilter, 1);
 
-    // 9. Compound filter: actorId + status (ensures fail-closed $and structure)
     const compoundResults = await repo.list(0, 50, undefined, undefined, {
       actorId: "agent-2",
       status: "access_denied",
@@ -276,5 +320,9 @@ describe("AuditLogRepository", () => {
       status: "access_denied",
     });
     assert.equal(nonMatchingCompound.length, 0);
+
+    // Verify buildAuditSearchQuery returns $and when both baseFilter and search are provided
+    const combinedQuery = buildAuditSearchQuery("list_pages", undefined, { actorType: "agent" });
+    assert.ok(Array.isArray(combinedQuery["$and"]));
   });
 });

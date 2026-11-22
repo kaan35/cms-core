@@ -306,5 +306,125 @@ export function runDatabaseContract(harness: DatabaseContractHarness): void {
         await harness.teardown(db);
       }
     });
+
+    it("13. $or and $and queries including nested scalar filters + $or clauses", async () => {
+      const db = await harness.setup();
+      try {
+        const col = db.collection<{
+          id: string;
+          actorType: string;
+          status: string;
+          event: string;
+        }>("contract_logical_ops");
+        await col.insertMany([
+          { id: "1", actorType: "agent", status: "success", event: "mcp.tool_executed" },
+          { id: "2", actorType: "agent", status: "access_denied", event: "mcp.tool_executed" },
+          { id: "3", actorType: "user", status: "success", event: "blog.post_created" },
+          { id: "4", actorType: "system", status: "error", event: "system.backup_failed" },
+        ]);
+
+        const orResults = await col.find(
+          { $or: [{ actorType: "system" }, { status: "access_denied" }] },
+          { sort: { id: 1 } },
+        );
+        assert.deepEqual(
+          orResults.map((d) => d.id),
+          ["2", "4"],
+        );
+
+        const nestedAndOr = await col.find(
+          {
+            $and: [
+              { actorType: "agent" },
+              { $or: [{ status: "access_denied" }, { event: "blog.post_created" }] },
+            ],
+          },
+          { sort: { id: 1 } },
+        );
+        assert.deepEqual(
+          nestedAndOr.map((d) => d.id),
+          ["2"],
+        );
+      } finally {
+        await harness.teardown(db);
+      }
+    });
+
+    it("14. dot-notation nested field $regex with case-insensitive $options", async () => {
+      const db = await harness.setup();
+      try {
+        const col = db.collection<{
+          id: string;
+          data: { toolName?: string; tokenName?: string };
+        }>("contract_nested_regex");
+        await col.insertMany([
+          { id: "1", data: { toolName: "List_Pages", tokenName: "Copilot Agent" } },
+          { id: "2", data: { toolName: "delete_page", tokenName: "CI Runner" } },
+          { id: "3", data: { tokenName: "No Tool" } },
+        ]);
+
+        const matches = await col.find({
+          "data.toolName": { $regex: "list_pages", $options: "i" },
+        });
+        assert.equal(matches.length, 1);
+        assert.equal(matches[0]?.id, "1");
+      } finally {
+        await harness.teardown(db);
+      }
+    });
+
+    it("15. multi-field sorting orders by primary then secondary sort keys", async () => {
+      const db = await harness.setup();
+      try {
+        const col = db.collection<{ id: string; group: string; priority: number }>(
+          "contract_multi_sort",
+        );
+        await col.insertMany([
+          { id: "b1", group: "b", priority: 10 },
+          { id: "a1", group: "a", priority: 5 },
+          { id: "a2", group: "a", priority: 20 },
+          { id: "b2", group: "b", priority: 30 },
+          { id: "a3", group: "a", priority: 15 },
+        ]);
+
+        const sorted = await col.find({}, { sort: { group: 1, priority: -1 } });
+        assert.deepEqual(
+          sorted.map((d) => d.id),
+          ["a2", "a3", "a1", "b2", "b1"],
+        );
+      } finally {
+        await harness.teardown(db);
+      }
+    });
+
+    it("16. compound $gte and $lte range query on Date fields", async () => {
+      const db = await harness.setup();
+      try {
+        const col = db.collection<{ id: string; createdAt: Date }>("contract_date_range");
+        await col.insertMany([
+          { id: "before", createdAt: new Date("2026-10-17T23:59:59.000Z") },
+          { id: "start", createdAt: new Date("2026-10-18T00:00:00.000Z") },
+          { id: "mid", createdAt: new Date("2026-10-18T12:30:00.000Z") },
+          { id: "end", createdAt: new Date("2026-10-18T23:59:59.999Z") },
+          { id: "after", createdAt: new Date("2026-10-19T00:00:00.000Z") },
+        ]);
+
+        const inRange = await col.find(
+          {
+            createdAt: {
+              $gte: new Date("2026-10-18T00:00:00.000Z"),
+              $lte: new Date("2026-10-18T23:59:59.999Z"),
+            },
+          },
+          { sort: { createdAt: 1 } },
+        );
+        assert.deepEqual(
+          inRange.map((d) => d.id),
+          ["start", "mid", "end"],
+        );
+      } finally {
+        await harness.teardown(db);
+      }
+    });
   });
 }

@@ -242,43 +242,38 @@ export class InMemoryCollection<T extends Record<string, unknown>> implements IC
               return false;
             }
           }
-          if ("$gt" in ops || "$gte" in ops) {
-            const val = this.getProp(doc, key);
+          const compareOrdered = (
+            val: unknown,
+            target: unknown,
+            op: "$gt" | "$gte" | "$lt" | "$lte",
+          ): boolean => {
             if (val == null) return false;
-            const target = "$gt" in ops ? ops["$gt"] : ops["$gte"];
-            const isGte = "$gte" in ops;
             if (val instanceof Date || target instanceof Date) {
               const vTime = val instanceof Date ? val.getTime() : new Date(val as string).getTime();
               const tTime =
                 target instanceof Date ? target.getTime() : new Date(target as string).getTime();
               if (Number.isNaN(vTime) || Number.isNaN(tTime)) return false;
-              if (isGte ? vTime < tTime : vTime <= tTime) return false;
-            } else {
-              if (
-                isGte ? (val as number) < (target as number) : (val as number) <= (target as number)
-              ) {
-                return false;
-              }
+              if (op === "$gt") return vTime > tTime;
+              if (op === "$gte") return vTime >= tTime;
+              if (op === "$lt") return vTime < tTime;
+              return vTime <= tTime;
             }
+            if (op === "$gt") return (val as number) > (target as number);
+            if (op === "$gte") return (val as number) >= (target as number);
+            if (op === "$lt") return (val as number) < (target as number);
+            return (val as number) <= (target as number);
+          };
+          if ("$gt" in ops && !compareOrdered(this.getProp(doc, key), ops["$gt"], "$gt")) {
+            return false;
           }
-          if ("$lt" in ops || "$lte" in ops) {
-            const val = this.getProp(doc, key);
-            if (val == null) return false;
-            const target = "$lt" in ops ? ops["$lt"] : ops["$lte"];
-            const isLte = "$lte" in ops;
-            if (val instanceof Date || target instanceof Date) {
-              const vTime = val instanceof Date ? val.getTime() : new Date(val as string).getTime();
-              const tTime =
-                target instanceof Date ? target.getTime() : new Date(target as string).getTime();
-              if (Number.isNaN(vTime) || Number.isNaN(tTime)) return false;
-              if (isLte ? vTime > tTime : vTime >= tTime) return false;
-            } else {
-              if (
-                isLte ? (val as number) > (target as number) : (val as number) >= (target as number)
-              ) {
-                return false;
-              }
-            }
+          if ("$gte" in ops && !compareOrdered(this.getProp(doc, key), ops["$gte"], "$gte")) {
+            return false;
+          }
+          if ("$lt" in ops && !compareOrdered(this.getProp(doc, key), ops["$lt"], "$lt")) {
+            return false;
+          }
+          if ("$lte" in ops && !compareOrdered(this.getProp(doc, key), ops["$lte"], "$lte")) {
+            return false;
           }
           if ("$in" in ops && Array.isArray(ops["$in"])) {
             const val = this.getProp(doc, key);

@@ -1,5 +1,4 @@
 import type { ICollection, IDatabase } from "@cms/core";
-import { createDateSearchFormatters, matchesDateSearch } from "@cms/core";
 import { randomUUID } from "node:crypto";
 
 export interface AuditLogDoc extends Record<string, unknown> {
@@ -27,6 +26,10 @@ export interface AuditLogSearchContext {
   matchedTokenIds?: Set<string> | undefined;
   timeZone?: string | undefined;
   dateFormatters?: Intl.DateTimeFormat[] | undefined;
+}
+
+function escapeRegex(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
 export function buildDbFilter(filter?: AuditLogFilterOptions): Record<string, unknown> {
@@ -75,94 +78,78 @@ export function buildDbFilter(filter?: AuditLogFilterOptions): Record<string, un
   return { $and: andClauses };
 }
 
-export function matchesAuditFilter(doc: AuditLogDoc, filter?: AuditLogFilterOptions): boolean {
-  if (!filter) return true;
-  if (filter.actorId && doc.actorId !== filter.actorId) {
-    return false;
-  }
-  if (filter.actorType && doc.actorType !== filter.actorType) {
-    return false;
-  }
-  if (filter.event && doc.event !== filter.event) {
-    return false;
-  }
-  if (filter.status) {
-    const docStatus = doc.status ?? (doc.data?.["status"] as string | undefined);
-    if (docStatus !== filter.status) {
-      return false;
-    }
-  }
-  if (filter.tokenId) {
-    const cleanTokenId = filter.tokenId.replace(/^api-token:/, "");
-    const prefixed = `api-token:${cleanTokenId}`;
-    if (doc.tokenId !== cleanTokenId && doc.tokenId !== prefixed) {
-      return false;
-    }
-  }
-  if (filter.toolName) {
-    const docTool = (doc.data?.["toolName"] ?? doc.data?.["tool"]) as string | undefined;
-    if (docTool !== filter.toolName) {
-      return false;
-    }
-  }
-  return true;
-}
-
-function matchesAuditSearch(doc: AuditLogDoc, q: string, context?: AuditLogSearchContext): boolean {
-  if (doc.event.toLowerCase().includes(q)) return true;
-  if (doc.event.toLowerCase().replace(/\./g, ":").includes(q)) return true;
-
-  // MCP tool name and synthesized display formats (mcp:tool_name and mcp.tool_name)
-  const toolName = (doc.data?.["toolName"] || doc.data?.["tool"]) as string | undefined;
-  if (toolName) {
-    const lowerTool = toolName.toLowerCase();
-    if (lowerTool.includes(q)) return true;
-    if (`mcp:${lowerTool}`.includes(q)) return true;
-    if (`mcp.${lowerTool}`.includes(q)) return true;
+export function buildAuditSearchQuery(
+  search?: string,
+  context?: AuditLogSearchContext,
+  filter?: AuditLogFilterOptions,
+): Record<string, unknown> {
+  const baseFilter = buildDbFilter(filter);
+  if (!search || !search.trim()) {
+    return baseFilter;
   }
 
-  // Actor type (e.g. "agent", "user", "system")
-  if (doc.actorType && doc.actorType.toLowerCase().includes(q)) return true;
+  const q = search.trim();
+  const escaped = escapeRegex(q);
+  const regexCondition = { $regex: escaped, $options: "i" };
 
-  // Identifiers and tokens
-  if (doc.actorId) {
-    if (doc.actorId.toLowerCase().includes(q)) return true;
-    if (context?.matchedActorIds?.has(doc.actorId)) return true;
+  const searchOrClauses: Record<string, unknown>[] = [
+    { event: regexCondition },
+    { actorType: regexCondition },
+    { actorId: regexCondition },
+    { tokenId: regexCondition },
+    { status: regexCondition },
+    { "data.toolName": regexCondition },
+    { "data.tool": regexCondition },
+    { "data.tokenName": regexCondition },
+    { "data.tokenPrefix": regexCondition },
+    { "data.userEmail": regexCondition },
+    { "data.email": regexCondition },
+    { "data.slug": regexCondition },
+    { "data.title": regexCondition },
+    { "data.name": regexCondition },
+    { "data.error": regexCondition },
+    { "data.requiredScope": regexCondition },
+    { "data.reason": regexCondition },
+  ];
+
+  // Delimiter normalization (":" vs ".") and synthesized MCP badge prefix ("mcp:tool" / "mcp.tool")
+  if (q.includes(":")) {
+    const dotNormalized = escapeRegex(q.replace(/:/g, "."));
+    searchOrClauses.push({ event: { $regex: dotNormalized, $options: "i" } });
   }
 
-  if (doc.tokenId) {
-    if (doc.tokenId.toLowerCase().includes(q)) return true;
-    const cleanTokenId = doc.tokenId.replace(/^api-token:/, "");
-    if (context?.matchedTokenIds?.has(doc.tokenId) || context?.matchedTokenIds?.has(cleanTokenId)) {
-      return true;
+  const lowerQ = q.toLowerCase();
+  if (lowerQ.startsWith("mcp:") || lowerQ.startsWith("mcp.")) {
+    const toolSuffix = q.slice(4).trim();
+    if (toolSuffix.length > 0) {
+      const escapedSuffix = escapeRegex(toolSuffix);
+      searchOrClauses.push({ "data.toolName": { $regex: escapedSuffix, $options: "i" } });
+      searchOrClauses.push({ "data.tool": { $regex: escapedSuffix, $options: "i" } });
     }
   }
 
-  // Timestamp and formatted date representations (12h, 24h, ISO, client timezone)
-  if (doc.createdAt && matchesDateSearch(doc.createdAt, q, context?.dateFormatters)) {
-    return true;
+  // Reverse-lookup context matches
+  if (context?.matchedActorIds && context.matchedActorIds.size > 0) {
+    searchOrClauses.push({ actorId: { $in: Array.from(context.matchedActorIds) } });
+  }
+  if (context?.matchedTokenIds && context.matchedTokenIds.size > 0) {
+    searchOrClauses.push({ tokenId: { $in: Array.from(context.matchedTokenIds) } });
   }
 
-  // Enriched token and user metadata
-  if (doc.data?.["tokenName"] && String(doc.data["tokenName"]).toLowerCase().includes(q))
-    return true;
-  if (doc.data?.["tokenPrefix"] && String(doc.data["tokenPrefix"]).toLowerCase().includes(q))
-    return true;
-  if (doc.data?.["userEmail"] && String(doc.data["userEmail"]).toLowerCase().includes(q))
-    return true;
-
-  // General payload data values
-  if (doc.data) {
-    for (const val of Object.values(doc.data)) {
-      if (typeof val === "string" && val.toLowerCase().includes(q)) return true;
+  // ISO date prefix support (YYYY-MM-DD)
+  if (/^\d{4}-\d{2}-\d{2}$/.test(q)) {
+    const start = new Date(`${q}T00:00:00.000Z`);
+    const end = new Date(`${q}T23:59:59.999Z`);
+    if (!Number.isNaN(start.getTime()) && !Number.isNaN(end.getTime())) {
+      searchOrClauses.push({ createdAt: { $gte: start, $lte: end } });
     }
   }
 
-  // Resource partition from event (e.g. "mcp", "blog", "pages", "vault", "auth")
-  const resource = doc.event.split(".")[0];
-  if (resource && resource.toLowerCase().includes(q)) return true;
+  if (Object.keys(baseFilter).length === 0) {
+    return { $or: searchOrClauses };
+  }
 
-  return false;
+  return { $and: [baseFilter, { $or: searchOrClauses }] };
 }
 
 export class AuditLogRepository {
@@ -201,34 +188,8 @@ export class AuditLogRepository {
     context?: AuditLogSearchContext,
     filter?: AuditLogFilterOptions,
   ): Promise<AuditLogDoc[]> {
-    if (!search || !search.trim()) {
-      const dbFilter = buildDbFilter(filter);
-      const results = await this.collection.find(dbFilter, {
-        sort: { createdAt: -1 },
-        limit,
-        skip,
-      });
-      const sorted = results.sort(
-        (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
-      );
-      return sorted.length > limit ? sorted.slice(0, limit) : sorted;
-    }
-
-    let all = await this.collection.find();
-    if (filter) {
-      all = all.filter((doc) => matchesAuditFilter(doc, filter));
-    }
-    const q = search.trim().toLowerCase();
-    const ctxWithFormatters: AuditLogSearchContext = {
-      ...context,
-      dateFormatters: context?.dateFormatters ?? createDateSearchFormatters(context?.timeZone),
-    };
-    all = all.filter((doc) => matchesAuditSearch(doc, q, ctxWithFormatters));
-
-    const sorted = all.sort(
-      (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
-    );
-    return sorted.slice(skip, skip + limit);
+    const query = buildAuditSearchQuery(search, context, filter);
+    return this.collection.find(query, { sort: { createdAt: -1 }, skip, limit });
   }
 
   async count(
@@ -236,19 +197,7 @@ export class AuditLogRepository {
     context?: AuditLogSearchContext,
     filter?: AuditLogFilterOptions,
   ): Promise<number> {
-    if (!search || !search.trim()) {
-      const dbFilter = buildDbFilter(filter);
-      return this.collection.countDocuments(dbFilter);
-    }
-    let all = await this.collection.find();
-    if (filter) {
-      all = all.filter((doc) => matchesAuditFilter(doc, filter));
-    }
-    const q = search.trim().toLowerCase();
-    const ctxWithFormatters: AuditLogSearchContext = {
-      ...context,
-      dateFormatters: context?.dateFormatters ?? createDateSearchFormatters(context?.timeZone),
-    };
-    return all.filter((doc) => matchesAuditSearch(doc, q, ctxWithFormatters)).length;
+    const query = buildAuditSearchQuery(search, context, filter);
+    return this.collection.countDocuments(query);
   }
 }
