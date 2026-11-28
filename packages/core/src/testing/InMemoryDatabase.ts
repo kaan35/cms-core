@@ -9,21 +9,24 @@ import type {
 
 export class InMemoryCollection<T extends Record<string, unknown>> implements ICollection<T> {
   private readonly docs: T[] = [];
-  private readonly uniqueIndexes = new Set<string>();
+  private readonly uniqueIndexes: string[][] = [];
 
   constructor(initialDocs: T[] = []) {
     this.docs = initialDocs.map((d) => structuredClone(d));
   }
 
   private checkUniqueConstraints(doc: Record<string, unknown>, excludeIndex = -1): void {
-    for (const field of this.uniqueIndexes) {
-      const val = this.getProp(doc as T, field);
-      if (val === undefined || val === null) continue;
+    for (const fields of this.uniqueIndexes) {
+      const vals = fields.map((field) => this.getProp(doc as T, field));
+      if (vals.every((v) => v === undefined || v === null)) continue;
       for (let i = 0; i < this.docs.length; i++) {
         if (i === excludeIndex) continue;
-        const otherVal = this.getProp(this.docs[i]!, field);
-        if (otherVal === val) {
-          throw new DuplicateKeyError(field);
+        const allMatch = fields.every((field, idx) => {
+          const otherVal = this.getProp(this.docs[i]!, field);
+          return otherVal === vals[idx];
+        });
+        if (allMatch) {
+          throw new DuplicateKeyError(fields.join("_"));
         }
       }
     }
@@ -88,6 +91,29 @@ export class InMemoryCollection<T extends Record<string, unknown>> implements IC
     return res.map((d) => structuredClone(d));
   }
 
+  private applyUpdate(
+    base: Record<string, unknown>,
+    update: Record<string, unknown>,
+  ): Record<string, unknown> {
+    const hasOperators = Object.keys(update).some((k) => k.startsWith("$"));
+    const updated: Record<string, unknown> = hasOperators
+      ? {
+          ...base,
+          ...(update["$set"] && typeof update["$set"] === "object"
+            ? (update["$set"] as Record<string, unknown>)
+            : {}),
+        }
+      : { ...base, ...update };
+
+    if (update["$unset"] && typeof update["$unset"] === "object") {
+      for (const k of Object.keys(update["$unset"] as Record<string, unknown>)) {
+        delete updated[k];
+      }
+    }
+
+    return updated;
+  }
+
   async updateOne(
     filter: Record<string, unknown>,
     update: Record<string, unknown>,
@@ -95,17 +121,11 @@ export class InMemoryCollection<T extends Record<string, unknown>> implements IC
   ): Promise<void> {
     const idx = this.docs.findIndex((d) => this.matchDoc(d, filter));
     if (idx !== -1) {
-      const updated =
-        update["$set"] && typeof update["$set"] === "object"
-          ? { ...this.docs[idx]!, ...update["$set"] }
-          : { ...this.docs[idx]!, ...update };
+      const updated = this.applyUpdate(this.docs[idx]!, update);
       this.checkUniqueConstraints(updated, idx);
       this.docs[idx] = updated as T;
     } else if (options?.upsert) {
-      const newDoc =
-        update["$set"] && typeof update["$set"] === "object"
-          ? { ...filter, ...update["$set"] }
-          : { ...filter, ...update };
+      const newDoc = this.applyUpdate(filter, update);
       this.checkUniqueConstraints(newDoc);
       this.docs.push(newDoc as T);
     }
@@ -119,20 +139,14 @@ export class InMemoryCollection<T extends Record<string, unknown>> implements IC
     let modifiedCount = 0;
     for (let i = 0; i < this.docs.length; i++) {
       if (this.matchDoc(this.docs[i]!, filter)) {
-        const updated =
-          update["$set"] && typeof update["$set"] === "object"
-            ? { ...this.docs[i]!, ...update["$set"] }
-            : { ...this.docs[i]!, ...update };
+        const updated = this.applyUpdate(this.docs[i]!, update);
         this.checkUniqueConstraints(updated, i);
         this.docs[i] = updated as T;
         modifiedCount++;
       }
     }
     if (modifiedCount === 0 && options?.upsert) {
-      const newDoc =
-        update["$set"] && typeof update["$set"] === "object"
-          ? { ...filter, ...update["$set"] }
-          : { ...filter, ...update };
+      const newDoc = this.applyUpdate(filter, update);
       this.checkUniqueConstraints(newDoc);
       this.docs.push(newDoc as T);
       modifiedCount = 1;
@@ -161,8 +175,13 @@ export class InMemoryCollection<T extends Record<string, unknown>> implements IC
 
   async createIndex(spec: Record<string, unknown>, options?: CreateIndexOptions): Promise<void> {
     if (options?.unique) {
-      for (const field of Object.keys(spec)) {
-        this.uniqueIndexes.add(field);
+      const fields = Object.keys(spec);
+      if (fields.length > 0) {
+        const signature = fields.join("\0");
+        const exists = this.uniqueIndexes.some((existing) => existing.join("\0") === signature);
+        if (!exists) {
+          this.uniqueIndexes.push(fields);
+        }
       }
     }
   }

@@ -61,6 +61,8 @@ export class VaultMetaService {
     });
     await this.hooks.emit(VAULT_META_EVENTS.INITIALIZED, {
       ownerId,
+      actorId: ownerId,
+      actorType: "user",
       vaultId: created.vaultId,
     });
 
@@ -90,9 +92,14 @@ export class VaultMetaService {
       updatedAt: new Date(),
     };
 
-    if (validated.keyfileFingerprint !== undefined) {
-      patch.keyfileFingerprint =
-        validated.keyfileFingerprint === null ? undefined : validated.keyfileFingerprint;
+    const unsetFields: string[] = [];
+
+    if (validated.hasKeyfile === false) {
+      unsetFields.push("keyfileFingerprint");
+    } else if (validated.keyfileFingerprint === null) {
+      unsetFields.push("keyfileFingerprint");
+    } else if (validated.keyfileFingerprint !== undefined) {
+      patch.keyfileFingerprint = validated.keyfileFingerprint;
     }
     if (validated.canary !== undefined) {
       patch.canary = validated.canary;
@@ -104,8 +111,17 @@ export class VaultMetaService {
       patch.recoveryWrappedDek = validated.recoveryWrappedDek;
     }
 
-    const updated = await this.repo.updateByOwnerId(ownerId, patch);
+    const updated = await this.repo.updateByOwnerId(ownerId, patch, {
+      expectedMetaRevision: validated.expectedMetaRevision,
+      ...(unsetFields.length > 0 ? { unsetFields } : {}),
+    });
     if (!updated) {
+      const latest = await this.repo.findByOwnerId(ownerId);
+      if (latest) {
+        throw new ConflictError(
+          "Vault metadata was updated on another device. Reload and try again.",
+        );
+      }
       throw new NotFoundError("Vault metadata not found for this user");
     }
 
@@ -116,6 +132,8 @@ export class VaultMetaService {
     });
     await this.hooks.emit(VAULT_META_EVENTS.UPDATED, {
       ownerId,
+      actorId: ownerId,
+      actorType: "user",
       vaultId: updated.vaultId,
       metaRevision: updated.metaRevision,
     });

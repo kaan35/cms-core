@@ -1,4 +1,5 @@
 import {
+  EVENTS,
   IdParamSchema,
   PaginatedMetaSchema,
   SearchPaginationQuerySchema,
@@ -12,12 +13,12 @@ export const VAULT_PERMISSIONS = {
 } as const;
 
 export const VAULT_EVENTS = {
-  CREATED: "vault.item.created",
-  UPDATED: "vault.item.updated",
-  DELETED: "vault.item.deleted",
-  REVEALED: "vault.secret.revealed",
-  EXPORTED: "vault.items.exported",
-  IMPORTED: "vault.items.imported",
+  CREATED: EVENTS.VAULT.CREATED,
+  UPDATED: EVENTS.VAULT.UPDATED,
+  DELETED: EVENTS.VAULT.DELETED,
+  REVEALED: EVENTS.VAULT.REVEALED,
+  EXPORTED: EVENTS.VAULT.EXPORTED,
+  IMPORTED: EVENTS.VAULT.IMPORTED,
 } as const;
 
 export const VaultIdParamSchema = z.object({

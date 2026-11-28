@@ -12,12 +12,30 @@ import {
 import { Globe, Palette, Save } from "lucide-react";
 import * as React from "react";
 import { GeneralSettingsTab } from "./settings/GeneralSettingsTab";
-import type { SettingsFormData, SystemSettingsData } from "./settings/settingsTypes";
+import type {
+  PluginSettingsTab,
+  SettingsFormData,
+  SystemSettingsData,
+} from "./settings/settingsTypes";
 import { ThemeSettingsTab } from "./settings/ThemeSettingsTab";
 
-export type { SettingsFormData, SystemSettingsData } from "./settings/settingsTypes";
+export type {
+  PluginSettingsTab,
+  SettingsFormData,
+  SystemSettingsData,
+} from "./settings/settingsTypes";
 
-export function SettingsEditor() {
+export interface SettingsEditorProps {
+  pluginTabs?: PluginSettingsTab[] | undefined;
+  initialTab?: string | undefined;
+  onTabChange?: ((tabId: string) => void) | undefined;
+}
+
+export function SettingsEditor({
+  pluginTabs = [],
+  initialTab,
+  onTabChange,
+}: SettingsEditorProps = {}) {
   const { data: rawData, isLoading } = useApi<
     { settings: SystemSettingsData } | SystemSettingsData
   >("/settings");
@@ -27,21 +45,70 @@ export function SettingsEditor() {
       ? (rawData.settings as SystemSettingsData)
       : (rawData as SystemSettingsData) || {};
 
-  const [activeTab, setActiveTab] = React.useState<"general" | "theme">("general");
-
   const { data: rawPlugins } = useApi<
     | { plugins: Array<{ name: string; enabled: boolean }> }
     | Array<{ name: string; enabled: boolean }>
   >("/api/plugins");
 
-  const hasPagesPlugin = React.useMemo(() => {
+  const enabledPluginNames = React.useMemo(() => {
     const list = Array.isArray(rawPlugins)
       ? rawPlugins
       : Array.isArray(rawPlugins?.plugins)
         ? rawPlugins.plugins
         : [];
-    return list.some((p) => p.name === "plugin-pages" && p.enabled !== false);
+    return new Set(list.filter((p) => p.enabled !== false).map((p) => p.name));
   }, [rawPlugins]);
+
+  const hasPagesPlugin = enabledPluginNames.has("plugin-pages");
+
+  const visiblePluginTabs = React.useMemo(
+    () => pluginTabs.filter((tab) => !tab.pluginName || enabledPluginNames.has(tab.pluginName)),
+    [pluginTabs, enabledPluginNames],
+  );
+
+  const validTabIds = React.useMemo(
+    () => new Set(["general", "theme", ...visiblePluginTabs.map((t) => t.id)]),
+    [visiblePluginTabs],
+  );
+
+  const [activeTab, setActiveTab] = React.useState<string>(() =>
+    initialTab && validTabIds.has(initialTab) ? initialTab : "general",
+  );
+
+  const appliedInitialTabRef = React.useRef<string | null>(
+    initialTab && validTabIds.has(initialTab) ? initialTab : null,
+  );
+
+  React.useEffect(() => {
+    if (!initialTab) {
+      if (appliedInitialTabRef.current !== null) {
+        appliedInitialTabRef.current = null;
+        setActiveTab("general");
+      }
+      return;
+    }
+    if (appliedInitialTabRef.current !== initialTab && validTabIds.has(initialTab)) {
+      appliedInitialTabRef.current = initialTab;
+      setActiveTab(initialTab);
+    }
+  }, [initialTab, validTabIds]);
+
+  React.useEffect(() => {
+    if (!validTabIds.has(activeTab)) {
+      setActiveTab("general");
+    }
+  }, [validTabIds, activeTab]);
+
+  const handleTabSelect = React.useCallback(
+    (tabId: string) => {
+      setActiveTab(tabId);
+      onTabChange?.(tabId);
+    },
+    [onTabChange],
+  );
+
+  const activePluginTab = visiblePluginTabs.find((tab) => tab.id === activeTab);
+  const isCoreTab = !activePluginTab;
 
   const [inputData, setInputData] = React.useState<SettingsFormData>({
     adminTitle: "",
@@ -107,7 +174,7 @@ export function SettingsEditor() {
     }
   };
 
-  useSaveShortcut(handleSave, true);
+  useSaveShortcut(handleSave, isCoreTab);
 
   if (isLoading) {
     return (
@@ -130,23 +197,25 @@ export function SettingsEditor() {
           </p>
         </div>
 
-        <Button
-          type="submit"
-          form="settings-form"
-          loading={isSubmitting}
-          iconStart={<Save />}
-          shortcut="save"
-        >
-          {isSubmitting ? "Saving..." : "Save Settings"}
-        </Button>
+        {isCoreTab && (
+          <Button
+            type="submit"
+            form="settings-form"
+            loading={isSubmitting}
+            iconStart={<Save />}
+            shortcut="save"
+          >
+            {isSubmitting ? "Saving..." : "Save Settings"}
+          </Button>
+        )}
       </div>
 
       {/* Navigation Tabs */}
-      <div className="flex items-center gap-2 p-1 rounded-xl border border-border/80 bg-muted/40 max-w-lg">
+      <div className="flex flex-wrap items-center gap-2 p-1 rounded-xl border border-border/80 bg-muted/40 w-fit max-w-full">
         <button
           type="button"
-          onClick={() => setActiveTab("general")}
-          className={`flex-1 py-1.5 px-3 rounded-lg text-xs font-semibold transition-all flex items-center justify-center gap-2 cursor-pointer ${
+          onClick={() => handleTabSelect("general")}
+          className={`py-1.5 px-3 rounded-lg text-xs font-semibold transition-all flex items-center justify-center gap-2 cursor-pointer ${
             activeTab === "general"
               ? "bg-card text-foreground shadow-xs border border-border/80"
               : "text-muted-foreground hover:text-foreground"
@@ -158,8 +227,8 @@ export function SettingsEditor() {
 
         <button
           type="button"
-          onClick={() => setActiveTab("theme")}
-          className={`flex-1 py-1.5 px-3 rounded-lg text-xs font-semibold transition-all flex items-center justify-center gap-2 cursor-pointer ${
+          onClick={() => handleTabSelect("theme")}
+          className={`py-1.5 px-3 rounded-lg text-xs font-semibold transition-all flex items-center justify-center gap-2 cursor-pointer ${
             activeTab === "theme"
               ? "bg-card text-foreground shadow-xs border border-border/80"
               : "text-muted-foreground hover:text-foreground"
@@ -168,6 +237,22 @@ export function SettingsEditor() {
           <Palette className="size-3.5" />
           <span>Theme & Branding</span>
         </button>
+
+        {visiblePluginTabs.map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            onClick={() => handleTabSelect(tab.id)}
+            className={`py-1.5 px-3 rounded-lg text-xs font-semibold transition-all flex items-center justify-center gap-2 cursor-pointer ${
+              activeTab === tab.id
+                ? "bg-card text-foreground shadow-xs border border-border/80"
+                : "text-muted-foreground hover:text-foreground"
+            }`}
+          >
+            {tab.icon}
+            <span>{tab.label}</span>
+          </button>
+        ))}
       </div>
 
       {/* Tab 1: General & Security Settings */}
@@ -189,6 +274,9 @@ export function SettingsEditor() {
           hasPagesPlugin={hasPagesPlugin}
         />
       )}
+
+      {/* Plugin Settings Tabs */}
+      {activePluginTab && activePluginTab.content}
     </div>
   );
 }

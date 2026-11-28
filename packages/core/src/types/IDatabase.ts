@@ -11,6 +11,7 @@ export interface UpdateOptions {
 export interface CreateIndexOptions {
   unique?: boolean;
   sparse?: boolean;
+  expireAfterSeconds?: number;
 }
 
 export interface ICollection<T extends Record<string, unknown>> {

@@ -1,4 +1,4 @@
-import { validateWithSchema } from "@cms/core";
+import { EVENTS, validateWithSchema } from "@cms/core";
 import { z } from "zod";
 
 export const VAULT_KDF_PBKDF2_SHA512 = "pbkdf2-sha512" as const;
@@ -6,8 +6,8 @@ export const MIN_VAULT_KDF_ITERATIONS = 600_000;
 export const MAX_VAULT_KDF_ITERATIONS = 5_000_000;
 
 export const VAULT_META_EVENTS = {
-  INITIALIZED: "vault.v2.meta.initialized",
-  UPDATED: "vault.v2.meta.updated",
+  INITIALIZED: EVENTS.VAULT.META_INITIALIZED,
+  UPDATED: EVENTS.VAULT.META_UPDATED,
 } as const;
 
 export interface VaultMetaDoc extends Record<string, unknown> {
@@ -46,18 +46,26 @@ export const InitVaultMetaSchema = z.object({
 export type InitVaultMetaInput = z.input<typeof InitVaultMetaSchema>;
 export type ValidatedInitVaultMeta = z.output<typeof InitVaultMetaSchema>;
 
-export const UpdateVaultMetaSchema = z.object({
-  expectedMetaRevision: z.number().int().min(1),
-  kdf: z.literal(VAULT_KDF_PBKDF2_SHA512),
-  kdfIterations: z.number().int().min(MIN_VAULT_KDF_ITERATIONS).max(MAX_VAULT_KDF_ITERATIONS),
-  saltBase64: z.string().min(16).max(256),
-  wrappedDek: z.string().min(16).max(2048),
-  hasKeyfile: z.boolean(),
-  keyfileFingerprint: z.string().min(1).max(128).nullable().optional(),
-  canary: z.string().min(16).max(2048).optional(),
-  recoverySaltBase64: z.string().min(16).max(256).optional(),
-  recoveryWrappedDek: z.string().min(16).max(2048).optional(),
-});
+export const UpdateVaultMetaSchema = z
+  .object({
+    expectedMetaRevision: z.number().int().min(1),
+    kdf: z.literal(VAULT_KDF_PBKDF2_SHA512),
+    kdfIterations: z.number().int().min(MIN_VAULT_KDF_ITERATIONS).max(MAX_VAULT_KDF_ITERATIONS),
+    saltBase64: z.string().min(16).max(256),
+    wrappedDek: z.string().min(16).max(2048),
+    hasKeyfile: z.boolean(),
+    keyfileFingerprint: z.string().min(1).max(128).nullable().optional(),
+    canary: z.string().min(16).max(2048).optional(),
+    recoverySaltBase64: z.string().min(16).max(256).optional(),
+    recoveryWrappedDek: z.string().min(16).max(2048).optional(),
+  })
+  .refine(
+    (data) => (data.recoverySaltBase64 === undefined) === (data.recoveryWrappedDek === undefined),
+    {
+      message: "recoverySaltBase64 and recoveryWrappedDek must be provided together",
+      path: ["recoveryWrappedDek"],
+    },
+  );
 
 export type UpdateVaultMetaInput = z.input<typeof UpdateVaultMetaSchema>;
 export type ValidatedUpdateVaultMeta = z.output<typeof UpdateVaultMetaSchema>;

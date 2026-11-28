@@ -2,29 +2,12 @@ import { PERMISSIONS } from "@cms/core";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { VaultController } from "./controllers/vaultController.js";
 import type { VaultMetaController } from "./controllers/vaultMetaController.js";
+import type { VaultSettingsController } from "./controllers/vaultSettingsController.js";
+import type { VaultSyncController } from "./controllers/vaultSyncController.js";
 import {
-  CreateVaultItemSchema,
   GeneratePasswordSchema,
-  UpdateVaultItemSchema,
-  VaultDeleteResponseSchema,
-  VaultFormatQuerySchema,
-  VaultIdParamSchema,
-  VaultImportResponseSchema,
-  VaultImportSchema,
-  VaultItemListResponseSchema,
-  VaultItemSingleResponseSchema,
   VaultPasswordResponseSchema,
-  VaultPreviewResponseSchema,
-  VaultPreviewSchema,
-  VaultQuerySchema,
-  type CreateVaultItemInput,
   type GeneratePasswordInput,
-  type UpdateVaultItemInput,
-  type VaultFormatQuery,
-  type VaultIdParam,
-  type VaultImportInput,
-  type VaultPreviewInput,
-  type VaultQuery,
 } from "./domain/vault.rules.js";
 import {
   InitVaultMetaSchema,
@@ -33,11 +16,38 @@ import {
   type InitVaultMetaInput,
   type UpdateVaultMetaInput,
 } from "./domain/vaultMeta.rules.js";
+import {
+  UpdateVaultSettingsSchema,
+  VaultSettingsResponseSchema,
+  type UpdateVaultSettingsInput,
+} from "./domain/vaultSettings.rules.js";
+import {
+  CreateVaultSyncItemSchema,
+  RestoreVaultItemSchema,
+  RotateDekBatchSchema,
+  TrashOrDeleteVaultItemSchema,
+  UpdateVaultSyncItemSchema,
+  VaultConflictResponseSchema,
+  VaultRotateDekResponseSchema,
+  VaultSyncItemIdParamSchema,
+  VaultSyncItemResponseSchema,
+  VaultSyncQuerySchema,
+  VaultSyncResponseSchema,
+  type CreateVaultSyncItemInput,
+  type RestoreVaultItemInput,
+  type RotateDekBatchInput,
+  type TrashOrDeleteVaultItemInput,
+  type UpdateVaultSyncItemInput,
+  type VaultSyncItemIdParam,
+  type VaultSyncQuery,
+} from "./domain/vaultSync.rules.js";
 
 export function registerVaultRoutes(
   app: FastifyInstance,
-  controller: VaultController,
-  metaController?: VaultMetaController,
+  metaController: VaultMetaController,
+  syncController: VaultSyncController,
+  settingsController?: VaultSettingsController,
+  controller?: VaultController,
 ): void {
   const authenticate = (req: FastifyRequest, reply: FastifyReply) =>
     typeof app.authenticate === "function" ? app.authenticate(req, reply) : Promise.resolve();
@@ -48,250 +58,237 @@ export function registerVaultRoutes(
       ? app.checkPermission(permission)(req, reply)
       : Promise.resolve();
 
-  // List vault credentials
-  app.get<{ Querystring: VaultQuery }>(
+  const sensitiveRateLimit = { max: 30, timeWindow: "1 minute" };
+  const standardRateLimit = { max: 120, timeWindow: "1 minute" };
+
+  // Zero-knowledge vault metadata
+  app.get(
+    "/vault/meta",
+    {
+      config: { rateLimit: sensitiveRateLimit },
+      schema: {
+        tags: ["Vault"],
+        summary: "Get zero-knowledge vault metadata for the authenticated user",
+        security: [{ cookieAuth: [] }],
+        response: { 200: VaultMetaResponseSchema },
+      },
+      preHandler: [authenticate, checkPermission(PERMISSIONS.VAULT.READ)],
+    },
+    metaController.getMeta.bind(metaController),
+  );
+
+  app.post<{ Body: InitVaultMetaInput }>(
+    "/vault/meta/init",
+    {
+      config: { rateLimit: sensitiveRateLimit },
+      schema: {
+        tags: ["Vault"],
+        summary: "Initialize zero-knowledge vault metadata for the authenticated user",
+        security: [{ cookieAuth: [] }, { csrfToken: [] }],
+        body: InitVaultMetaSchema,
+        response: { 201: VaultMetaResponseSchema },
+      },
+      preHandler: [authenticate, verifyCsrf, checkPermission(PERMISSIONS.VAULT.WRITE)],
+    },
+    metaController.initMeta.bind(metaController),
+  );
+
+  app.put<{ Body: UpdateVaultMetaInput }>(
+    "/vault/meta",
+    {
+      config: { rateLimit: sensitiveRateLimit },
+      schema: {
+        tags: ["Vault"],
+        summary: "Update zero-knowledge vault metadata with optimistic concurrency control",
+        security: [{ cookieAuth: [] }, { csrfToken: [] }],
+        body: UpdateVaultMetaSchema,
+        response: { 200: VaultMetaResponseSchema },
+      },
+      preHandler: [authenticate, verifyCsrf, checkPermission(PERMISSIONS.VAULT.WRITE)],
+    },
+    metaController.updateMeta.bind(metaController),
+  );
+
+  // Zero-knowledge encrypted item sync & mutations
+  app.get<{ Querystring: VaultSyncQuery }>(
+    "/vault/sync",
+    {
+      config: { rateLimit: standardRateLimit },
+      schema: {
+        tags: ["Vault"],
+        summary: "Cursor-based delta sync for zero-knowledge encrypted vault items",
+        security: [{ cookieAuth: [] }],
+        querystring: VaultSyncQuerySchema,
+        response: { 200: VaultSyncResponseSchema },
+      },
+      preHandler: [authenticate, checkPermission(PERMISSIONS.VAULT.READ)],
+    },
+    syncController.sync.bind(syncController),
+  );
+
+  app.post<{ Body: CreateVaultSyncItemInput }>(
     "/vault/items",
     {
+      config: { rateLimit: standardRateLimit },
       schema: {
         tags: ["Vault"],
-        summary: "List all vault credentials (masked passwords)",
-        security: [{ cookieAuth: [] }],
-        querystring: VaultQuerySchema,
-        response: { 200: VaultItemListResponseSchema },
+        summary: "Create a zero-knowledge encrypted vault item",
+        security: [{ cookieAuth: [] }, { csrfToken: [] }],
+        body: CreateVaultSyncItemSchema,
+        response: { 201: VaultSyncItemResponseSchema },
       },
-      preHandler: [authenticate, checkPermission(PERMISSIONS.VAULT.READ)],
+      preHandler: [authenticate, verifyCsrf, checkPermission(PERMISSIONS.VAULT.WRITE)],
     },
-    controller.list.bind(controller),
+    syncController.createItem.bind(syncController),
   );
 
-  // Get single vault item
-  app.get<{ Params: VaultIdParam }>(
+  app.put<{ Params: VaultSyncItemIdParam; Body: UpdateVaultSyncItemInput }>(
     "/vault/items/:id",
     {
+      config: { rateLimit: standardRateLimit },
       schema: {
         tags: ["Vault"],
-        summary: "Get vault item details by ID",
-        security: [{ cookieAuth: [] }],
-        params: VaultIdParamSchema,
-        response: { 200: VaultItemSingleResponseSchema },
-      },
-      preHandler: [authenticate, checkPermission(PERMISSIONS.VAULT.READ)],
-    },
-    controller.getById.bind(controller),
-  );
-
-  // Create vault item
-  app.post<{ Body: CreateVaultItemInput }>(
-    "/vault/items",
-    {
-      schema: {
-        tags: ["Vault"],
-        summary: "Create a new vault credential",
+        summary: "Update a zero-knowledge encrypted vault item with optimistic concurrency",
         security: [{ cookieAuth: [] }, { csrfToken: [] }],
-        body: CreateVaultItemSchema,
-        response: { 201: VaultItemSingleResponseSchema },
-      },
-      preHandler: [authenticate, verifyCsrf, checkPermission(PERMISSIONS.VAULT.WRITE)],
-    },
-    controller.create.bind(controller),
-  );
-
-  // Update vault item
-  app.put<{ Params: VaultIdParam; Body: UpdateVaultItemInput }>(
-    "/vault/items/:id",
-    {
-      schema: {
-        tags: ["Vault"],
-        summary: "Update existing vault credential",
-        security: [{ cookieAuth: [] }, { csrfToken: [] }],
-        params: VaultIdParamSchema,
-        body: UpdateVaultItemSchema,
-        response: { 200: VaultItemSingleResponseSchema },
-      },
-      preHandler: [authenticate, verifyCsrf, checkPermission(PERMISSIONS.VAULT.WRITE)],
-    },
-    controller.update.bind(controller),
-  );
-
-  // Delete vault item
-  app.delete<{ Params: VaultIdParam }>(
-    "/vault/items/:id",
-    {
-      schema: {
-        tags: ["Vault"],
-        summary: "Delete vault credential by ID",
-        security: [{ cookieAuth: [] }, { csrfToken: [] }],
-        params: VaultIdParamSchema,
-        response: { 200: VaultDeleteResponseSchema },
-      },
-      preHandler: [authenticate, verifyCsrf, checkPermission(PERMISSIONS.VAULT.WRITE)],
-    },
-    controller.delete.bind(controller),
-  );
-
-  // Reveal password with audit trail
-  app.post<{ Params: VaultIdParam }>(
-    "/vault/items/:id/reveal",
-    {
-      schema: {
-        tags: ["Vault"],
-        summary: "Reveal plaintext password for vault item (audited)",
-        security: [{ cookieAuth: [] }, { csrfToken: [] }],
-        params: VaultIdParamSchema,
-        response: { 200: VaultPasswordResponseSchema },
-      },
-      preHandler: [authenticate, verifyCsrf, checkPermission(PERMISSIONS.VAULT.WRITE)],
-    },
-    controller.reveal.bind(controller),
-  );
-
-  // Generate secure password
-  app.post<{ Body: GeneratePasswordInput }>(
-    "/vault/generate-password",
-    {
-      schema: {
-        tags: ["Vault"],
-        summary: "Generate a cryptographically secure random password",
-        security: [{ cookieAuth: [] }],
-        body: GeneratePasswordSchema,
-        response: { 200: VaultPasswordResponseSchema },
-      },
-      preHandler: [authenticate, checkPermission(PERMISSIONS.VAULT.WRITE)],
-    },
-    controller.generatePassword.bind(controller),
-  );
-
-  // Download blank template
-  app.get<{ Querystring: VaultFormatQuery }>(
-    "/vault/template",
-    {
-      schema: {
-        tags: ["Vault"],
-        summary: "Download blank template for vault credentials import (.xlsx or .csv)",
-        security: [{ cookieAuth: [] }],
-        querystring: VaultFormatQuerySchema,
+        params: VaultSyncItemIdParamSchema,
+        body: UpdateVaultSyncItemSchema,
         response: {
-          200: {
-            description: "Blank template (.xlsx or .csv)",
-            content: {
-              "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {
-                schema: { type: "string", format: "binary" },
-              },
-              "text/csv": {
-                schema: { type: "string" },
-              },
-            },
-          },
+          200: VaultSyncItemResponseSchema,
+          409: VaultConflictResponseSchema,
         },
       },
-      preHandler: [authenticate, checkPermission(PERMISSIONS.VAULT.READ)],
+      preHandler: [authenticate, verifyCsrf, checkPermission(PERMISSIONS.VAULT.WRITE)],
     },
-    controller.template.bind(controller),
+    syncController.updateItem.bind(syncController),
   );
 
-  // Export credentials
-  app.get<{ Querystring: VaultFormatQuery }>(
-    "/vault/export",
+  app.delete<{ Params: VaultSyncItemIdParam; Body: TrashOrDeleteVaultItemInput }>(
+    "/vault/items/:id",
     {
+      config: { rateLimit: standardRateLimit },
       schema: {
         tags: ["Vault"],
-        summary: "Export vault credentials to Excel or CSV file (decrypted & audited)",
-        security: [{ cookieAuth: [] }],
-        querystring: VaultFormatQuerySchema,
-        response: {
-          200: {
-            description: "Decrypted vault credentials export (.xlsx or .csv)",
-            content: {
-              "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {
-                schema: { type: "string", format: "binary" },
-              },
-              "text/csv": {
-                schema: { type: "string" },
-              },
-            },
-          },
-        },
-      },
-      preHandler: [authenticate, checkPermission(PERMISSIONS.VAULT.READ)],
-    },
-    controller.export.bind(controller),
-  );
-
-  // Preview credentials before importing
-  app.post<{ Body: VaultPreviewInput }>(
-    "/vault/preview",
-    {
-      schema: {
-        tags: ["Vault"],
-        summary: "Parse and preview vault credentials from Excel, CSV, or raw text",
-        security: [{ cookieAuth: [] }],
-        body: VaultPreviewSchema,
-        response: { 200: VaultPreviewResponseSchema },
-      },
-      preHandler: [authenticate, checkPermission(PERMISSIONS.VAULT.WRITE)],
-    },
-    controller.preview.bind(controller),
-  );
-
-  // Import credentials
-  app.post<{ Body: VaultImportInput }>(
-    "/vault/import",
-    {
-      schema: {
-        tags: ["Vault"],
-        summary: "Import vault credentials from JSON array, raw CSV, or base64 file",
+        summary: "Move a zero-knowledge encrypted vault item to trash",
         security: [{ cookieAuth: [] }, { csrfToken: [] }],
-        body: VaultImportSchema,
-        response: { 200: VaultImportResponseSchema },
+        params: VaultSyncItemIdParamSchema,
+        body: TrashOrDeleteVaultItemSchema,
+        response: {
+          200: VaultSyncItemResponseSchema,
+          409: VaultConflictResponseSchema,
+        },
       },
       preHandler: [authenticate, verifyCsrf, checkPermission(PERMISSIONS.VAULT.WRITE)],
     },
-    controller.import.bind(controller),
+    syncController.trashItem.bind(syncController),
   );
 
-  if (metaController) {
+  app.post<{ Params: VaultSyncItemIdParam; Body: RestoreVaultItemInput }>(
+    "/vault/items/:id/restore",
+    {
+      config: { rateLimit: standardRateLimit },
+      schema: {
+        tags: ["Vault"],
+        summary: "Restore a trashed zero-knowledge encrypted vault item",
+        security: [{ cookieAuth: [] }, { csrfToken: [] }],
+        params: VaultSyncItemIdParamSchema,
+        body: RestoreVaultItemSchema,
+        response: {
+          200: VaultSyncItemResponseSchema,
+          409: VaultConflictResponseSchema,
+        },
+      },
+      preHandler: [authenticate, verifyCsrf, checkPermission(PERMISSIONS.VAULT.WRITE)],
+    },
+    syncController.restoreItem.bind(syncController),
+  );
+
+  app.delete<{ Params: VaultSyncItemIdParam; Body: TrashOrDeleteVaultItemInput }>(
+    "/vault/items/:id/permanent",
+    {
+      config: { rateLimit: standardRateLimit },
+      schema: {
+        tags: ["Vault"],
+        summary: "Permanently delete a zero-knowledge vault item and leave a tombstone",
+        security: [{ cookieAuth: [] }, { csrfToken: [] }],
+        params: VaultSyncItemIdParamSchema,
+        body: TrashOrDeleteVaultItemSchema,
+        response: {
+          200: VaultSyncItemResponseSchema,
+          409: VaultConflictResponseSchema,
+        },
+      },
+      preHandler: [authenticate, verifyCsrf, checkPermission(PERMISSIONS.VAULT.WRITE)],
+    },
+    syncController.permanentlyDeleteItem.bind(syncController),
+  );
+
+  app.post<{ Body: RotateDekBatchInput }>(
+    "/vault/rotate-dek",
+    {
+      config: { rateLimit: sensitiveRateLimit },
+      schema: {
+        tags: ["Vault"],
+        summary: "Batch re-encrypt zero-knowledge vault items during DEK rotation",
+        security: [{ cookieAuth: [] }, { csrfToken: [] }],
+        body: RotateDekBatchSchema,
+        response: {
+          200: VaultRotateDekResponseSchema,
+          409: VaultConflictResponseSchema,
+        },
+      },
+      preHandler: [authenticate, verifyCsrf, checkPermission(PERMISSIONS.VAULT.WRITE)],
+    },
+    syncController.rotateDekBatch.bind(syncController),
+  );
+
+  if (settingsController) {
     app.get(
-      "/vault/v2/meta",
+      "/vault/settings",
       {
+        config: { rateLimit: standardRateLimit },
         schema: {
           tags: ["Vault"],
-          summary: "Get zero-knowledge vault metadata for the authenticated user",
+          summary: "Get zero-knowledge vault settings",
           security: [{ cookieAuth: [] }],
-          response: { 200: VaultMetaResponseSchema },
+          response: { 200: VaultSettingsResponseSchema },
         },
         preHandler: [authenticate, checkPermission(PERMISSIONS.VAULT.READ)],
       },
-      metaController.getMeta.bind(metaController),
+      settingsController.getSettings.bind(settingsController),
     );
 
-    app.post<{ Body: InitVaultMetaInput }>(
-      "/vault/v2/meta/init",
+    app.put<{ Body: UpdateVaultSettingsInput }>(
+      "/vault/settings",
       {
+        config: { rateLimit: standardRateLimit },
         schema: {
           tags: ["Vault"],
-          summary: "Initialize zero-knowledge vault metadata for the authenticated user",
+          summary: "Update zero-knowledge vault settings",
           security: [{ cookieAuth: [] }, { csrfToken: [] }],
-          body: InitVaultMetaSchema,
-          response: { 201: VaultMetaResponseSchema },
+          body: UpdateVaultSettingsSchema,
+          response: { 200: VaultSettingsResponseSchema },
         },
         preHandler: [authenticate, verifyCsrf, checkPermission(PERMISSIONS.VAULT.WRITE)],
       },
-      metaController.initMeta.bind(metaController),
+      settingsController.updateSettings.bind(settingsController),
     );
+  }
 
-    app.put<{ Body: UpdateVaultMetaInput }>(
-      "/vault/v2/meta",
+  if (controller) {
+    app.post<{ Body: GeneratePasswordInput }>(
+      "/vault/generate-password",
       {
+        config: { rateLimit: standardRateLimit },
         schema: {
           tags: ["Vault"],
-          summary: "Update zero-knowledge vault metadata with optimistic concurrency control",
+          summary: "Generate a cryptographically secure random password",
           security: [{ cookieAuth: [] }, { csrfToken: [] }],
-          body: UpdateVaultMetaSchema,
-          response: { 200: VaultMetaResponseSchema },
+          body: GeneratePasswordSchema,
+          response: { 200: VaultPasswordResponseSchema },
         },
-        preHandler: [authenticate, verifyCsrf, checkPermission(PERMISSIONS.VAULT.WRITE)],
+        preHandler: [authenticate, verifyCsrf, checkPermission(PERMISSIONS.VAULT.READ)],
       },
-      metaController.updateMeta.bind(metaController),
+      controller.generatePassword.bind(controller),
     );
   }
 }

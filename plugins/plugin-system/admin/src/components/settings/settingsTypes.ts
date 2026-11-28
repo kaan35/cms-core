@@ -1,3 +1,13 @@
+import type { ReactNode } from "react";
+
+export interface PluginSettingsTab {
+  id: string;
+  label: string;
+  pluginName?: string | undefined;
+  icon?: ReactNode | undefined;
+  content: ReactNode;
+}
+
 export interface SystemSettingsData {
   adminTitle?: string;
   siteTitle?: string;

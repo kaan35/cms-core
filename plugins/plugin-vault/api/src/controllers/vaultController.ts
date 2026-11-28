@@ -15,6 +15,7 @@ import {
 } from "../domain/vault.rules.js";
 import type { VaultService } from "../services/vaultService.js";
 import { parseVaultCsv, parseVaultXlsx } from "../utils/vaultExportUtils.js";
+import { requireInteractiveVaultOwner } from "./vaultAuthGuard.js";
 
 function getActorId(request: FastifyRequest): string | undefined {
   return request.user?.id;
@@ -96,6 +97,7 @@ export class VaultController {
     request: FastifyRequest<{ Body: GeneratePasswordInput }>,
     reply: FastifyReply,
   ): Promise<void> {
+    requireInteractiveVaultOwner(request, "password generation");
     const validated = validateGeneratePassword(request.body || {});
     const password = this.service.generatePassword(validated);
     return reply.status(200).send({ password });

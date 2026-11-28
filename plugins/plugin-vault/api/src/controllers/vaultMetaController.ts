@@ -1,4 +1,3 @@
-import { ForbiddenError, UnauthorizedError, type AuthUser } from "@cms/core";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import {
   validateInitVaultMeta,
@@ -7,28 +6,10 @@ import {
   type UpdateVaultMetaInput,
 } from "../domain/vaultMeta.rules.js";
 import type { VaultMetaService } from "../services/vaultMetaService.js";
+import { requireInteractiveVaultOwner } from "./vaultAuthGuard.js";
 
-type AuthUserWithTokenFields = AuthUser & {
-  tokenPrefix?: unknown;
-  tokenName?: unknown;
-};
-
-function requireInteractiveOwnerId(request: FastifyRequest): string {
-  const user = request.user as AuthUserWithTokenFields | undefined;
-  if (!user?.id) {
-    throw new UnauthorizedError("Authentication required");
-  }
-
-  if (
-    user.sessionId?.startsWith("api-token:") ||
-    Boolean(user.tokenPrefix) ||
-    Boolean(user.tokenName)
-  ) {
-    throw new ForbiddenError("API tokens cannot access vault metadata");
-  }
-
-  return user.id;
-}
+const requireInteractiveOwnerId = (request: FastifyRequest) =>
+  requireInteractiveVaultOwner(request, "vault metadata");
 
 export class VaultMetaController {
   private readonly service: VaultMetaService;

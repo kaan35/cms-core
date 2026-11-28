@@ -12,12 +12,18 @@ import Fastify from "fastify";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { VaultController } from "./controllers/vaultController.js";
+import { VaultMetaController } from "./controllers/vaultMetaController.js";
+import { VaultSyncController } from "./controllers/vaultSyncController.js";
 import { VAULT_EVENTS, type VaultItemDoc } from "./domain/vault.rules.js";
 import { registerVaultPlugin } from "./index.js";
 import { initVaultMigration } from "./migrations/202601070000_init_vault.js";
+import { VaultMetaRepository } from "./repositories/vaultMetaRepository.js";
 import { VaultRepository } from "./repositories/vaultRepository.js";
+import { VaultSyncRepository } from "./repositories/vaultSyncRepository.js";
 import { registerVaultRoutes } from "./routes.js";
+import { VaultMetaService } from "./services/vaultMetaService.js";
 import { VaultService } from "./services/vaultService.js";
+import { VaultSyncService } from "./services/vaultSyncService.js";
 import { parseVaultCsv } from "./utils/vaultExportUtils.js";
 
 const TEST_VAULT_SECRET = "test-vault-secret-key-32-chars-long-min";
@@ -532,22 +538,30 @@ Line 2 after newline"`;
     const hooks = new HookManager();
     const service = new VaultService(repo, hooks, stubLogger, TEST_VAULT_SECRET);
     const controller = new VaultController(service);
+    const metaController = new VaultMetaController(
+      new VaultMetaService(new VaultMetaRepository(db), hooks, stubLogger),
+    );
+    const syncController = new VaultSyncController(
+      new VaultSyncService(new VaultSyncRepository(db), hooks, stubLogger),
+    );
 
     decorateTestAuth(app);
-    registerVaultRoutes(app, controller);
+    registerVaultRoutes(app, metaController, syncController, undefined, controller);
     await app.ready();
+
+    const sampleBlob = "YWVzLTI1Ni1nY20tY2lwaGVydGV4dC1yYmFjLXRlc3Q=";
 
     // 1. Unauthenticated request -> 401
     const unauthRes = await app.inject({
       method: "GET",
-      url: "/vault/items",
+      url: "/vault/sync",
     });
     assert.equal(unauthRes.statusCode, 401);
 
     // 2. Authenticated user without vault:read permission -> 403
     const noPermRes = await app.inject({
       method: "GET",
-      url: "/vault/items",
+      url: "/vault/sync",
       headers: {
         "x-test-user": "user-without-perms",
         "x-test-perms": "blog:read",
@@ -564,14 +578,12 @@ Line 2 after newline"`;
         "x-test-perms": "vault:read",
       },
       payload: {
-        title: "Test DB",
-        username: "root",
-        password: "secretpassword123",
+        encryptedBlob: sampleBlob,
       },
     });
     assert.equal(noWriteCreateRes.statusCode, 403);
 
-    // 4. Authorized user with vault:write creates item -> 201
+    // 4. Authorized user with vault:write creates encrypted item -> 201
     const createRes = await app.inject({
       method: "POST",
       url: "/vault/items",
@@ -580,50 +592,52 @@ Line 2 after newline"`;
         "x-test-perms": `${PERMISSIONS.VAULT.READ},${PERMISSIONS.VAULT.WRITE}`,
       },
       payload: {
-        title: "Test DB",
-        username: "root",
-        password: "secretpassword123",
+        id: "rbac-item-1",
+        encryptedBlob: sampleBlob,
       },
     });
     assert.equal(createRes.statusCode, 201);
-    const item = (createRes.json() as { item: { id: string } }).item;
+    const item = (createRes.json() as { item: { id: string; encryptedBlob: string } }).item;
+    assert.equal(item.id, "rbac-item-1");
+    assert.equal(item.encryptedBlob, sampleBlob);
 
-    // 5. Authorized user with vault:read lists items -> 200 with masked password
-    const listRes = await app.inject({
+    // 5. Authorized owner with vault:read syncs items -> 200 with opaque encryptedBlob
+    const syncRes = await app.inject({
       method: "GET",
-      url: "/vault/items",
+      url: "/vault/sync",
       headers: {
-        "x-test-user": "auditor-1",
+        "x-test-user": "admin-1",
         "x-test-perms": PERMISSIONS.VAULT.READ,
       },
     });
-    assert.equal(listRes.statusCode, 200);
-    const listData = (listRes.json() as { data: Array<{ password: string }> }).data;
-    assert.equal(listData.length, 1);
-    assert.equal(listData[0]?.password, "••••••••");
+    assert.equal(syncRes.statusCode, 200);
+    const syncItems = (syncRes.json() as { items: Array<{ id: string; encryptedBlob: string }> })
+      .items;
+    assert.equal(syncItems.length, 1);
+    assert.equal(syncItems[0]?.id, "rbac-item-1");
+    assert.equal(syncItems[0]?.encryptedBlob, sampleBlob);
 
-    // 6. User with only vault:read cannot reveal password -> 403
-    const readOnlyRevealRes = await app.inject({
-      method: "POST",
-      url: `/vault/items/${item.id}/reveal`,
-      headers: {
-        "x-test-user": "auditor-1",
-        "x-test-perms": PERMISSIONS.VAULT.READ,
-      },
-    });
-    assert.equal(readOnlyRevealRes.statusCode, 403);
-
-    // 7. User with vault:write reveals password -> 200 with decrypted secret
-    const writeRevealRes = await app.inject({
+    // 6. Legacy server-side plaintext reveal endpoint is removed -> 404
+    const removedRevealRes = await app.inject({
       method: "POST",
       url: `/vault/items/${item.id}/reveal`,
       headers: {
         "x-test-user": "admin-1",
-        "x-test-perms": PERMISSIONS.VAULT.WRITE,
+        "x-test-perms": `${PERMISSIONS.VAULT.READ},${PERMISSIONS.VAULT.WRITE}`,
       },
     });
-    assert.equal(writeRevealRes.statusCode, 200);
-    assert.equal((writeRevealRes.json() as { password: string }).password, "secretpassword123");
+    assert.equal(removedRevealRes.statusCode, 404);
+
+    // 7. Server-side plaintext export endpoint is removed -> 404
+    const removedExportRes = await app.inject({
+      method: "GET",
+      url: "/vault/export?format=csv",
+      headers: {
+        "x-test-user": "admin-1",
+        "x-test-perms": `${PERMISSIONS.VAULT.READ},${PERMISSIONS.VAULT.WRITE}`,
+      },
+    });
+    assert.equal(removedExportRes.statusCode, 404);
   });
 
   it("VaultRepository.getStats safely handles empty DB, stale password boundaries, and corrupt dates", async () => {

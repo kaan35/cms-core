@@ -1,5 +1,6 @@
 import { apiServer } from "@/lib/server-api";
 import { AdminLayout, type AuthUser } from "@cms/admin-shell";
+import { VaultSessionCleanup } from "@cms/plugin-vault-admin";
 import { redirect } from "next/navigation";
 import * as React from "react";
 
@@ -16,6 +17,7 @@ export default async function DashboardLayout({ children }: { children: React.Re
 
   return (
     <AdminLayout initialUser={user} initialPlugins={plugins}>
+      <VaultSessionCleanup />
       {children}
     </AdminLayout>
   );

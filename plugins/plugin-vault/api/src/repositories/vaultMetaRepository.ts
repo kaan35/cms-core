@@ -1,6 +1,11 @@
 import type { ICollection, IDatabase } from "@cms/core";
 import type { VaultMetaDoc } from "../domain/vaultMeta.rules.js";
 
+export interface UpdateVaultMetaOptions {
+  expectedMetaRevision?: number;
+  unsetFields?: string[];
+}
+
 export class VaultMetaRepository {
   private readonly col: ICollection<VaultMetaDoc>;
 
@@ -20,13 +25,23 @@ export class VaultMetaRepository {
   async updateByOwnerId(
     ownerId: string,
     patch: Partial<VaultMetaDoc>,
+    options?: UpdateVaultMetaOptions,
   ): Promise<VaultMetaDoc | null> {
-    const existing = await this.findByOwnerId(ownerId);
-    if (!existing) {
+    const filter: Record<string, unknown> =
+      options?.expectedMetaRevision !== undefined
+        ? { ownerId, metaRevision: options.expectedMetaRevision }
+        : { ownerId };
+
+    const updateDoc: Record<string, unknown> = { $set: patch };
+    if (options?.unsetFields && options.unsetFields.length > 0) {
+      updateDoc["$unset"] = Object.fromEntries(options.unsetFields.map((field) => [field, ""]));
+    }
+
+    const res = await this.col.updateMany(filter, updateDoc);
+    if (res.modifiedCount === 0) {
       return null;
     }
 
-    await this.col.updateOne({ ownerId }, { $set: patch });
     return this.findByOwnerId(ownerId);
   }
 

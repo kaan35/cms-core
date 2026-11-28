@@ -38,8 +38,15 @@ export const EVENTS = {
   VAULT: {
     CREATED: "vault.item.created",
     UPDATED: "vault.item.updated",
+    TRASHED: "vault.item.trashed",
+    RESTORED: "vault.item.restored",
     DELETED: "vault.item.deleted",
     REVEALED: "vault.secret.revealed",
+    EXPORTED: "vault.items.exported",
+    IMPORTED: "vault.items.imported",
+    DEK_ROTATED: "vault.dek.rotated",
+    META_INITIALIZED: "vault.meta.initialized",
+    META_UPDATED: "vault.meta.updated",
   },
   MCP: {
     TOOL_EXECUTED: "mcp.tool_executed",

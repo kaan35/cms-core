@@ -14,7 +14,11 @@ import {
   seedHomePageMigration,
 } from "@cms/plugin-pages-api";
 import { initSystemMigration, registerSystemPlugin } from "@cms/plugin-system-api";
-import { initVaultMigration, registerVaultPlugin } from "@cms/plugin-vault-api";
+import {
+  initVaultMigration,
+  registerVaultPlugin,
+  vaultZeroKnowledgeIndexesMigration,
+} from "@cms/plugin-vault-api";
 
 export const API_PLUGIN_MANIFEST: PluginManifestEntry[] = [
   {
@@ -136,6 +140,13 @@ export const API_PLUGIN_MANIFEST: PluginManifestEntry[] = [
         description: "Create indexes for cms_vault_items",
         up: async (db) => {
           await initVaultMigration.up(db);
+        },
+      },
+      {
+        id: "202611240001_vault_zero_knowledge_indexes",
+        description: "Create zero-knowledge vault item, sync state, and mutation TTL indexes",
+        up: async (db) => {
+          await vaultZeroKnowledgeIndexesMigration.up(db);
         },
       },
     ],

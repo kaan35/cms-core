@@ -11,6 +11,35 @@ export interface AuthUser {
   permissions?: string[];
 }
 
+export type LogoutCleanupHandler = () => void | Promise<void>;
+
+const logoutCleanupHandlers = new Set<LogoutCleanupHandler>();
+const LOGOUT_CLEANUP_TIMEOUT_MS = 1500;
+
+export function registerLogoutCleanup(handler: LogoutCleanupHandler): () => void {
+  logoutCleanupHandlers.add(handler);
+  return () => {
+    logoutCleanupHandlers.delete(handler);
+  };
+}
+
+async function runLogoutCleanups(): Promise<void> {
+  if (logoutCleanupHandlers.size === 0) return;
+  const tasks = Array.from(logoutCleanupHandlers).map((handler) => {
+    try {
+      return Promise.resolve(handler());
+    } catch {
+      return Promise.resolve();
+    }
+  });
+  await Promise.race([
+    Promise.allSettled(tasks),
+    new Promise<void>((resolve) => {
+      setTimeout(resolve, LOGOUT_CLEANUP_TIMEOUT_MS);
+    }),
+  ]);
+}
+
 export function useAuth() {
   const { data, error, isLoading, mutate } = useSWR<{ user: AuthUser } | null>(
     "/api/auth/me",
@@ -42,6 +71,7 @@ export function useAuth() {
     } catch {
       // ignore
     } finally {
+      await runLogoutCleanups();
       await mutate(null, false);
       if (typeof window !== "undefined") {
         window.location.href = "/login";

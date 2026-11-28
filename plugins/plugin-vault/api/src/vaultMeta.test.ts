@@ -21,6 +21,7 @@ import {
 } from "./domain/vaultMeta.rules.js";
 import { registerVaultPlugin } from "./index.js";
 import { initVaultMigration } from "./migrations/202601070000_init_vault.js";
+import { vaultZeroKnowledgeIndexesMigration } from "./migrations/202611240001_vault_zero_knowledge_indexes.js";
 
 const TEST_VAULT_SECRET = "test-vault-secret-key-32-chars-long-min";
 
@@ -62,6 +63,7 @@ async function createTestApp(): Promise<{
   const db = createInMemoryDb();
   const cache = createInMemoryCache();
   await initVaultMigration.up(db);
+  await vaultZeroKnowledgeIndexesMigration.up(db);
 
   const hooks = new HookManager();
   const app = Fastify();
@@ -120,13 +122,13 @@ async function createTestApp(): Promise<{
   return { app, hooks };
 }
 
-describe("Vault V2 Zero-Knowledge Meta API", () => {
+describe("Vault Zero-Knowledge Meta API", () => {
   it("returns initialized: false before vault metadata is initialized", async () => {
     const { app } = await createTestApp();
 
     const res = await app.inject({
       method: "GET",
-      url: "/vault/v2/meta",
+      url: "/vault/meta",
       headers: {
         "x-test-user": "user-a",
       },
@@ -147,7 +149,7 @@ describe("Vault V2 Zero-Knowledge Meta API", () => {
     const payload = createValidInitPayload();
     const createRes = await app.inject({
       method: "POST",
-      url: "/vault/v2/meta/init",
+      url: "/vault/meta/init",
       headers: {
         "x-test-user": "user-a",
       },
@@ -179,7 +181,7 @@ describe("Vault V2 Zero-Knowledge Meta API", () => {
 
     const dupRes = await app.inject({
       method: "POST",
-      url: "/vault/v2/meta/init",
+      url: "/vault/meta/init",
       headers: {
         "x-test-user": "user-a",
       },
@@ -194,7 +196,7 @@ describe("Vault V2 Zero-Knowledge Meta API", () => {
 
     const res = await app.inject({
       method: "POST",
-      url: "/vault/v2/meta/init",
+      url: "/vault/meta/init",
       headers: {
         "x-test-user": "user-a",
       },
@@ -209,7 +211,7 @@ describe("Vault V2 Zero-Knowledge Meta API", () => {
 
     const initRes = await app.inject({
       method: "POST",
-      url: "/vault/v2/meta/init",
+      url: "/vault/meta/init",
       headers: {
         "x-test-user": "user-a",
       },
@@ -219,7 +221,7 @@ describe("Vault V2 Zero-Knowledge Meta API", () => {
 
     const userBGetRes = await app.inject({
       method: "GET",
-      url: "/vault/v2/meta",
+      url: "/vault/meta",
       headers: {
         "x-test-user": "user-b",
       },
@@ -229,7 +231,7 @@ describe("Vault V2 Zero-Knowledge Meta API", () => {
 
     const userBPutRes = await app.inject({
       method: "PUT",
-      url: "/vault/v2/meta",
+      url: "/vault/meta",
       headers: {
         "x-test-user": "user-b",
       },
@@ -239,7 +241,7 @@ describe("Vault V2 Zero-Knowledge Meta API", () => {
 
     const userAGetRes = await app.inject({
       method: "GET",
-      url: "/vault/v2/meta",
+      url: "/vault/meta",
       headers: {
         "x-test-user": "user-a",
       },
@@ -263,14 +265,14 @@ describe("Vault V2 Zero-Knowledge Meta API", () => {
 
     const getRes = await app.inject({
       method: "GET",
-      url: "/vault/v2/meta",
+      url: "/vault/meta",
       headers: apiTokenHeaders,
     });
     assert.equal(getRes.statusCode, 403);
 
     const initRes = await app.inject({
       method: "POST",
-      url: "/vault/v2/meta/init",
+      url: "/vault/meta/init",
       headers: apiTokenHeaders,
       payload: createValidInitPayload(),
     });
@@ -278,19 +280,19 @@ describe("Vault V2 Zero-Knowledge Meta API", () => {
 
     const putRes = await app.inject({
       method: "PUT",
-      url: "/vault/v2/meta",
+      url: "/vault/meta",
       headers: apiTokenHeaders,
       payload: createValidUpdatePayload(),
     });
     assert.equal(putRes.statusCode, 403);
   });
 
-  it("enforces optimistic concurrency on PUT /vault/v2/meta and rejects stale metaRevision with 409", async () => {
+  it("enforces optimistic concurrency on PUT /vault/meta and rejects stale metaRevision with 409", async () => {
     const { app } = await createTestApp();
 
     const initRes = await app.inject({
       method: "POST",
-      url: "/vault/v2/meta/init",
+      url: "/vault/meta/init",
       headers: {
         "x-test-user": "user-a",
       },
@@ -300,7 +302,7 @@ describe("Vault V2 Zero-Knowledge Meta API", () => {
 
     const updateRes = await app.inject({
       method: "PUT",
-      url: "/vault/v2/meta",
+      url: "/vault/meta",
       headers: {
         "x-test-user": "user-a",
       },
@@ -324,7 +326,7 @@ describe("Vault V2 Zero-Knowledge Meta API", () => {
 
     const staleUpdateRes = await app.inject({
       method: "PUT",
-      url: "/vault/v2/meta",
+      url: "/vault/meta",
       headers: {
         "x-test-user": "user-a",
       },

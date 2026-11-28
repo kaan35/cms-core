@@ -35,6 +35,28 @@ export function formatDeviceName(ua = ""): string {
   return `${browser} (${os})`;
 }
 
+const URI_SCHEME_PATTERN = /^[a-zA-Z][a-zA-Z0-9+.-]*:/;
+
+/**
+ * Validates and normalizes an external HTTP(S) URL.
+ * Prepends "https://" when no URI scheme is present and strictly allows only "http:" and "https:".
+ */
+export function getSafeHttpUrl(raw?: string | null): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const candidate = URI_SCHEME_PATTERN.test(trimmed) ? trimmed : `https://${trimmed}`;
+  try {
+    const parsed = new URL(candidate);
+    if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+      return parsed.href;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Resolves a semantic Lucide icon based on the user agent string.
  */
