@@ -1,5 +1,6 @@
 import type { PluginLoader } from "@cms/core";
 import {
+  EVENTS,
   HookManager,
   NotFoundError,
   SettingsService,
@@ -178,5 +179,35 @@ describe("SystemService", () => {
     assert.equal(stats.usersCount, 1);
     assert.equal(stats.pluginsCount, 1);
     assert.equal(stats.totalPlugins, 2);
+  });
+
+  it("auto-subscribes to every event in EVENTS and records all Vault lifecycle events with actor metadata", async () => {
+    const { hooks, auditLogRepo } = await setup();
+
+    const allEvents = [...new Set(Object.values(EVENTS).flatMap((group) => Object.values(group)))];
+    for (const event of allEvents) {
+      await hooks.emit(event, {
+        actorId: "user-audit-1",
+        actorType: "user",
+        ownerId: "user-audit-1",
+      });
+    }
+
+    const total = await auditLogRepo.count();
+    assert.equal(total, allEvents.length);
+
+    const recorded = await auditLogRepo.list(0, allEvents.length + 10);
+    const recordedEvents = new Set(recorded.map((entry) => entry.event));
+
+    for (const vaultEvent of Object.values(EVENTS.VAULT)) {
+      assert.equal(
+        recordedEvents.has(vaultEvent),
+        true,
+        `Expected audit listener to capture ${vaultEvent}`,
+      );
+      const match = recorded.find((entry) => entry.event === vaultEvent);
+      assert.equal(match?.actorId, "user-audit-1");
+      assert.equal(match?.actorType, "user");
+    }
   });
 });
