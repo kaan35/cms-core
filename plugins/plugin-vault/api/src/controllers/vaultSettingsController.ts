@@ -32,7 +32,10 @@ export class VaultSettingsController {
     this.settings = settings;
   }
 
-  private mergeShortcuts(stored: unknown, override?: Partial<VaultShortcuts>): VaultShortcuts {
+  private mergeShortcuts(
+    stored: unknown,
+    override?: { [K in keyof VaultShortcuts]?: VaultShortcuts[K] | undefined },
+  ): VaultShortcuts {
     const parsedStored = VaultShortcutsSchema.partial().safeParse(stored);
     const base = parsedStored.success ? parsedStored.data : {};
 

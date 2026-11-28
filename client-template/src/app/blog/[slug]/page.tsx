@@ -1,3 +1,4 @@
+import { SafeMarkdown } from "@/components/SafeMarkdown";
 import { formatDate, resolveMediaUrl } from "@/lib/utils";
 import { api, type BlogPostDoc } from "@cms/client-sdk";
 import { ArrowLeft, Calendar, User } from "lucide-react";
@@ -81,9 +82,9 @@ export default async function BlogPostPage({ params }: BlogPostPageProps) {
         )}
 
         {/* Article Body */}
-        <div
+        <SafeMarkdown
+          content={post.content}
           className="prose prose-invert prose-zinc max-w-none text-muted-foreground leading-relaxed space-y-4 [&>h1]:text-2xl [&>h1]:font-bold [&>h1]:text-foreground [&>h2]:text-xl [&>h2]:font-semibold [&>h2]:text-foreground [&>h3]:text-lg [&>h3]:font-semibold [&>h3]:text-foreground [&>p]:text-sm sm:[&>p]:text-base [&>a]:text-primary [&>a]:underline [&>ul]:list-disc [&>ul]:pl-5 [&>ol]:list-decimal [&>ol]:pl-5 [&>blockquote]:border-l-2 [&>blockquote]:border-primary [&>blockquote]:pl-4 [&>blockquote]:italic"
-          dangerouslySetInnerHTML={{ __html: post.content || "" }}
         />
       </div>
     </article>

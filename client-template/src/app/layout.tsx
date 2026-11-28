@@ -72,8 +72,19 @@ export default async function RootLayout({
       : (settingsRes as SettingsDoc | null);
 
   const enableScrollAnimations = true;
-  const defaultTheme = (settings?.defaultTheme as "dark" | "light" | "system") || "light";
-  const primaryColor = settings?.primaryColor || settings?.brandColor || "#3b82f6";
+  const ALLOWED_THEMES = new Set<"dark" | "light" | "system">(["dark", "light", "system"]);
+  const rawDefaultTheme = settings?.defaultTheme;
+  const defaultTheme: "dark" | "light" | "system" =
+    typeof rawDefaultTheme === "string" &&
+    ALLOWED_THEMES.has(rawDefaultTheme as "dark" | "light" | "system")
+      ? (rawDefaultTheme as "dark" | "light" | "system")
+      : "light";
+  const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+  const rawPrimaryColor = settings?.primaryColor || settings?.brandColor;
+  const primaryColor =
+    typeof rawPrimaryColor === "string" && HEX_COLOR_RE.test(rawPrimaryColor)
+      ? rawPrimaryColor
+      : "#3b82f6";
   const foregroundColor = getContrastForeground(primaryColor);
   const fontFamily = settings?.fontFamily || settings?.brandFont || "Inter";
   const fontFamilyCss = getFontFamilyCss(fontFamily);
