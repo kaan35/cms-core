@@ -206,6 +206,7 @@ function makeInMemoryDb(): IDatabase {
           return docs.length;
         },
         createIndex: async () => {},
+        dropIndex: async () => {},
       };
     },
   };
@@ -1358,11 +1359,9 @@ describe("plugin-auth routes & workflows", () => {
     await app.close();
   });
 
-  it("adversarial: registerAuthPlugin fails closed when TOKEN_ENCRYPTION_SECRET is missing, short, or reuses JWT_SECRET/VAULT_SECRET", async () => {
+  it("adversarial: registerAuthPlugin fails closed when TOKEN_ENCRYPTION_SECRET is missing, short, or reuses JWT_SECRET", async () => {
     const prevTokenSecret = process.env["TOKEN_ENCRYPTION_SECRET"];
-    const prevVaultSecret = process.env["VAULT_SECRET"];
     delete process.env["TOKEN_ENCRYPTION_SECRET"];
-    delete process.env["VAULT_SECRET"];
 
     try {
       await assert.rejects(
@@ -1381,27 +1380,13 @@ describe("plugin-auth routes & workflows", () => {
             JWT_SECRET: "test-super-secret-key-32-chars-long",
             TOKEN_ENCRYPTION_SECRET: "test-super-secret-key-32-chars-long",
           }),
-        /TOKEN_ENCRYPTION_SECRET must be cryptographically independent from JWT_SECRET and VAULT_SECRET/,
-      );
-
-      await assert.rejects(
-        () =>
-          setupTestApp({
-            VAULT_SECRET: "shared-vault-secret-32-chars-long-value",
-            TOKEN_ENCRYPTION_SECRET: "shared-vault-secret-32-chars-long-value",
-          }),
-        /TOKEN_ENCRYPTION_SECRET must be cryptographically independent from JWT_SECRET and VAULT_SECRET/,
+        /TOKEN_ENCRYPTION_SECRET must be cryptographically independent from JWT_SECRET/,
       );
     } finally {
       if (prevTokenSecret !== undefined) {
         process.env["TOKEN_ENCRYPTION_SECRET"] = prevTokenSecret;
       } else {
         delete process.env["TOKEN_ENCRYPTION_SECRET"];
-      }
-      if (prevVaultSecret !== undefined) {
-        process.env["VAULT_SECRET"] = prevVaultSecret;
-      } else {
-        delete process.env["VAULT_SECRET"];
       }
     }
   });

@@ -426,5 +426,37 @@ export function runDatabaseContract(harness: DatabaseContractHarness): void {
         await harness.teardown(db);
       }
     });
+
+    it("17. dropIndex removes a unique constraint so duplicates are accepted afterwards", async () => {
+      const db = await harness.setup();
+      const colName = "contract_drop_unique_index";
+      try {
+        await harness.createUniqueCollection(db, colName, "slug");
+        const col = db.collection<{ id: string; slug: string }>(colName);
+
+        await col.insertOne({ id: "1", slug: "about-us" });
+        await assert.rejects(async () => col.insertOne({ id: "2", slug: "about-us" }));
+
+        await col.dropIndex({ slug: 1 });
+
+        await col.insertOne({ id: "2", slug: "about-us" });
+        assert.equal(await col.countDocuments({ slug: "about-us" }), 2);
+      } finally {
+        await harness.teardown(db);
+      }
+    });
+
+    it("18. dropIndex is idempotent when the index or the collection does not exist", async () => {
+      const db = await harness.setup();
+      try {
+        const col = db.collection<{ id: string }>("contract_drop_missing_index");
+        await col.dropIndex({ neverCreated: 1 });
+        await col.insertOne({ id: "1" });
+        await col.dropIndex({ neverCreated: 1 });
+        await col.dropIndex({ neverCreated: 1 });
+      } finally {
+        await harness.teardown(db);
+      }
+    });
   });
 }

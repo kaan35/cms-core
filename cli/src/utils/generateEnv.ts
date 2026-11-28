@@ -32,7 +32,6 @@ export function generateJwtSecret(): string {
 
 export function generateEnvContent(options: GenerateEnvOptions): string {
   const jwtSecret = generateJwtSecret();
-  const vaultSecret = generateJwtSecret();
   const tokenEncryptionSecret = generateJwtSecret();
   const cmsRegistry = options.cmsRegistry ?? DEFAULT_CMS_REGISTRY;
   const cmsTag = options.cmsTag ?? "latest";
@@ -89,7 +88,6 @@ CLIENT_TARGET=${clientTarget}
 
 # Cryptographic Keys & Session Security
 JWT_SECRET=${jwtSecret}
-VAULT_SECRET=${vaultSecret}
 TOKEN_ENCRYPTION_SECRET=${tokenEncryptionSecret}
 API_TOKEN_PREFIX=${options.projectName.replace(/[^a-zA-Z0-9]/g, "_").toLowerCase()}_token_
 SESSION_TTL_HOURS=168

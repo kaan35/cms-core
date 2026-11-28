@@ -1,14 +1,8 @@
 import { PERMISSIONS } from "@cms/core";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import type { VaultController } from "./controllers/vaultController.js";
 import type { VaultMetaController } from "./controllers/vaultMetaController.js";
 import type { VaultSettingsController } from "./controllers/vaultSettingsController.js";
 import type { VaultSyncController } from "./controllers/vaultSyncController.js";
-import {
-  GeneratePasswordSchema,
-  VaultPasswordResponseSchema,
-  type GeneratePasswordInput,
-} from "./domain/vault.rules.js";
 import {
   InitVaultMetaSchema,
   UpdateVaultMetaSchema,
@@ -47,7 +41,6 @@ export function registerVaultRoutes(
   metaController: VaultMetaController,
   syncController: VaultSyncController,
   settingsController?: VaultSettingsController,
-  controller?: VaultController,
 ): void {
   const authenticate = (req: FastifyRequest, reply: FastifyReply) =>
     typeof app.authenticate === "function" ? app.authenticate(req, reply) : Promise.resolve();
@@ -271,24 +264,6 @@ export function registerVaultRoutes(
         preHandler: [authenticate, verifyCsrf, checkPermission(PERMISSIONS.VAULT.WRITE)],
       },
       settingsController.updateSettings.bind(settingsController),
-    );
-  }
-
-  if (controller) {
-    app.post<{ Body: GeneratePasswordInput }>(
-      "/vault/generate-password",
-      {
-        config: { rateLimit: standardRateLimit },
-        schema: {
-          tags: ["Vault"],
-          summary: "Generate a cryptographically secure random password",
-          security: [{ cookieAuth: [] }, { csrfToken: [] }],
-          body: GeneratePasswordSchema,
-          response: { 200: VaultPasswordResponseSchema },
-        },
-        preHandler: [authenticate, verifyCsrf, checkPermission(PERMISSIONS.VAULT.READ)],
-      },
-      controller.generatePassword.bind(controller),
     );
   }
 }

@@ -64,6 +64,7 @@ describe("AuditLogRepository", () => {
             return inner.countDocuments(filter);
           },
           createIndex: (spec, options) => inner.createIndex(spec, options),
+          dropIndex: (spec) => inner.dropIndex(spec),
         };
       },
       isAlive: () => baseDb.isAlive(),

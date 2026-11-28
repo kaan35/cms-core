@@ -38,7 +38,6 @@ async function setupTestApp() {
     stubCache,
     {
       JWT_SECRET: "test-secret-key-32-chars-long-min-len",
-      VAULT_SECRET: "test-vault-secret-key-32-chars-long-min-len",
       TOKEN_ENCRYPTION_SECRET: "test-token-encryption-secret-32-chars-long-min",
       CAPTCHA_SECRET: "test-captcha-secret-key-32-chars-long-min-len",
       SETUP_ENABLED: "true",

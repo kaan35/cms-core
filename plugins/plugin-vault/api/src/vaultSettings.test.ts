@@ -26,8 +26,6 @@ import {
 import { registerVaultPlugin } from "./index.js";
 import { initVaultMigration } from "./migrations/202601070000_init_vault.js";
 
-const TEST_VAULT_SECRET = "test-vault-secret-key-32-chars-long-min";
-
 async function createTestApp(): Promise<{
   app: FastifyInstance;
 }> {
@@ -75,7 +73,6 @@ async function createTestApp(): Promise<{
   });
 
   const config = new ConfigService({
-    VAULT_SECRET: TEST_VAULT_SECRET,
     CACHE_SETTINGS_TTL_SECONDS: "60",
   });
 

@@ -23,6 +23,7 @@ function makeDb(docs: Array<Record<string, unknown>> = []): IDatabase {
     deleteMany: async () => ({ deletedCount: 0 }),
     countDocuments: async () => data.length,
     createIndex: async () => {},
+    dropIndex: async () => {},
   };
   return {
     connect: async () => {},

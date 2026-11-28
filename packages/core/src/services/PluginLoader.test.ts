@@ -22,6 +22,7 @@ function makeDb(pluginEnabled: boolean): IDatabase {
     deleteMany: async () => ({ deletedCount: 0 }),
     countDocuments: async () => 1,
     createIndex: async () => {},
+    dropIndex: async () => {},
   };
   const migrationsCol: ICollection<Record<string, unknown>> = {
     findOne: async () => null,
@@ -34,6 +35,7 @@ function makeDb(pluginEnabled: boolean): IDatabase {
     deleteMany: async () => ({ deletedCount: 0 }),
     countDocuments: async () => 0,
     createIndex: async () => {},
+    dropIndex: async () => {},
   };
   return {
     connect: async () => {},
@@ -107,6 +109,7 @@ describe("PluginLoader & resolvePluginManifest", () => {
           deleteOne: async () => {},
           countDocuments: async () => 1,
           createIndex: async () => {},
+          dropIndex: async () => {},
         }) as unknown as ICollection<T>,
     };
 
@@ -155,6 +158,7 @@ describe("PluginLoader & resolvePluginManifest", () => {
           deleteOne: async () => {},
           countDocuments: async () => 0,
           createIndex: async () => {},
+          dropIndex: async () => {},
         }) as unknown as ICollection<T>,
     };
 
@@ -220,6 +224,7 @@ describe("PluginLoader & resolvePluginManifest", () => {
           },
           countDocuments: async () => records.length,
           createIndex: async () => {},
+          dropIndex: async () => {},
         }) as unknown as ICollection<T>,
     };
 

@@ -29,6 +29,7 @@ function makeDb(stored: Record<string, unknown> = {}): {
     deleteMany: async () => ({ deletedCount: 0 }),
     countDocuments: async () => 0,
     createIndex: async () => {},
+    dropIndex: async () => {},
   };
   const db: IDatabase = {
     connect: async () => {},

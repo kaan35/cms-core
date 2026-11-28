@@ -80,14 +80,6 @@ export type {
   UserStats,
 } from "@cms/plugin-auth-api";
 
-// --- Vault Types ---
-export type {
-  CreateVaultItemInput,
-  UpdateVaultItemInput,
-  VaultItemDoc,
-  VaultStats,
-} from "@cms/plugin-vault-api";
-
 // --- System & Navigation Types ---
 export type {
   AuditLogDoc,

@@ -13,7 +13,6 @@ import {
 const testEnv: Record<string, string> = {
   LOG_LEVEL: "error",
   JWT_SECRET: "test-jwt-secret-key-at-least-32-chars-long",
-  VAULT_SECRET: "test-vault-secret-key-at-least-32-chars-long",
   TOKEN_ENCRYPTION_SECRET: "test-token-encryption-secret-at-least-32-chars",
   CAPTCHA_SECRET: "test-captcha-secret-key-at-least-32-chars-long",
   CACHE_SETTINGS_TTL_SECONDS: "86400",

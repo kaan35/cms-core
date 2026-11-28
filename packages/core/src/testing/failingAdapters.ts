@@ -47,6 +47,10 @@ class FailingCollection<T extends Record<string, unknown>> implements ICollectio
   async createIndex(): Promise<void> {
     throw this.error;
   }
+
+  async dropIndex(): Promise<void> {
+    throw this.error;
+  }
 }
 
 export interface FailingDatabaseOptions {

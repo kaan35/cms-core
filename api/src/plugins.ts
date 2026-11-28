@@ -15,6 +15,7 @@ import {
 } from "@cms/plugin-pages-api";
 import { initSystemMigration, registerSystemPlugin } from "@cms/plugin-system-api";
 import {
+  dropVaultV1IndexesMigration,
   initVaultMigration,
   registerVaultPlugin,
   vaultZeroKnowledgeIndexesMigration,
@@ -137,7 +138,7 @@ export const API_PLUGIN_MANIFEST: PluginManifestEntry[] = [
     migrations: [
       {
         id: "202601070000_init_vault",
-        description: "Create indexes for cms_vault_items",
+        description: "Create indexes for cms_vault_meta",
         up: async (db) => {
           await initVaultMigration.up(db);
         },
@@ -147,6 +148,13 @@ export const API_PLUGIN_MANIFEST: PluginManifestEntry[] = [
         description: "Create zero-knowledge vault item, sync state, and mutation TTL indexes",
         up: async (db) => {
           await vaultZeroKnowledgeIndexesMigration.up(db);
+        },
+      },
+      {
+        id: "202611280001_drop_vault_v1_indexes",
+        description: "Drop legacy global vault item indexes superseded by per-owner indexes",
+        up: async (db) => {
+          await dropVaultV1IndexesMigration.up(db);
         },
       },
     ],

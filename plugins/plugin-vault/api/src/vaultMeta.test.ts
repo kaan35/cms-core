@@ -23,8 +23,6 @@ import { registerVaultPlugin } from "./index.js";
 import { initVaultMigration } from "./migrations/202601070000_init_vault.js";
 import { vaultZeroKnowledgeIndexesMigration } from "./migrations/202611240001_vault_zero_knowledge_indexes.js";
 
-const TEST_VAULT_SECRET = "test-vault-secret-key-32-chars-long-min";
-
 function createValidInitPayload(overrides: Partial<InitVaultMetaInput> = {}): InitVaultMetaInput {
   return {
     vaultId: "vault-user-a-001",
@@ -104,9 +102,7 @@ async function createTestApp(): Promise<{
     };
   });
 
-  const config = new ConfigService({
-    VAULT_SECRET: TEST_VAULT_SECRET,
-  });
+  const config = new ConfigService({});
 
   const services = {
     db,

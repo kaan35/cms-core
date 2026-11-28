@@ -24,7 +24,6 @@ import { initVaultMigration } from "./migrations/202601070000_init_vault.js";
 import { vaultZeroKnowledgeIndexesMigration } from "./migrations/202611240001_vault_zero_knowledge_indexes.js";
 import { VaultSyncRepository } from "./repositories/vaultSyncRepository.js";
 
-const TEST_VAULT_SECRET = "test-vault-secret-key-32-chars-long-min";
 const SAMPLE_BLOB_1 = "YWVzLTI1Ni1nY20tY2lwaGVydGV4dC1pdGVtLTE=";
 const SAMPLE_BLOB_2 = "YWVzLTI1Ni1nY20tY2lwaGVydGV4dC1pdGVtLTI=";
 const SAMPLE_BLOB_3 = "YWVzLTI1Ni1nY20tY2lwaGVydGV4dC1pdGVtLTM=";
@@ -82,9 +81,7 @@ async function createTestApp(): Promise<{
     };
   });
 
-  const config = new ConfigService({
-    VAULT_SECRET: TEST_VAULT_SECRET,
-  });
+  const config = new ConfigService({});
 
   const services = {
     db,

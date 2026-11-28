@@ -38,6 +38,16 @@
 **/.temp
 **/.tmp
 
+# Local data, consumer projects & scratch space (never part of an image)
+/backups
+/projects
+/scratch
+**/*.archive
+
+# Tests (not needed in any image; keeps the build context and dist output small)
+**/*.test.ts
+**/*.integration.ts
+
 # Documentation, Assets & Media
 docs
 screenshots

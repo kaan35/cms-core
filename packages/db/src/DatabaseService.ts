@@ -18,6 +18,9 @@ import {
   type Sort,
 } from "mongodb";
 
+const MONGO_NAMESPACE_NOT_FOUND = 26;
+const MONGO_INDEX_NOT_FOUND = 27;
+
 class MongoCollectionAdapter<T extends Record<string, unknown>> implements ICollection<T> {
   private readonly col: Collection<Document>;
 
@@ -116,6 +119,20 @@ class MongoCollectionAdapter<T extends Record<string, unknown>> implements IColl
     options: CreateIndexOptions = {},
   ): Promise<void> {
     await this.col.createIndex(spec as IndexSpecification, options);
+  }
+
+  async dropIndex(spec: Record<string, unknown>): Promise<void> {
+    const indexName = Object.entries(spec)
+      .map(([field, direction]) => `${field}_${String(direction)}`)
+      .join("_");
+    try {
+      await this.col.dropIndex(indexName);
+    } catch (err: unknown) {
+      const code = (err as { code?: number }).code;
+      if (code !== MONGO_NAMESPACE_NOT_FOUND && code !== MONGO_INDEX_NOT_FOUND) {
+        throw err;
+      }
+    }
   }
 }
 

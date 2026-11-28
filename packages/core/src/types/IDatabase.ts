@@ -33,6 +33,8 @@ export interface ICollection<T extends Record<string, unknown>> {
   deleteMany(filter: Record<string, unknown>): Promise<{ deletedCount: number }>;
   countDocuments(filter?: Record<string, unknown>): Promise<number>;
   createIndex(spec: Record<string, unknown>, options?: CreateIndexOptions): Promise<void>;
+  /** Drops the index defined by `spec`. Resolves without error when the index or collection does not exist. */
+  dropIndex(spec: Record<string, unknown>): Promise<void>;
 }
 
 export interface IDatabase {

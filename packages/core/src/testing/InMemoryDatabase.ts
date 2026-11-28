@@ -186,6 +186,14 @@ export class InMemoryCollection<T extends Record<string, unknown>> implements IC
     }
   }
 
+  async dropIndex(spec: Record<string, unknown>): Promise<void> {
+    const signature = Object.keys(spec).join("\0");
+    const position = this.uniqueIndexes.findIndex((existing) => existing.join("\0") === signature);
+    if (position !== -1) {
+      this.uniqueIndexes.splice(position, 1);
+    }
+  }
+
   private getProp(doc: T, key: string): unknown {
     if (key in doc) return doc[key];
     if (key.includes(".")) {

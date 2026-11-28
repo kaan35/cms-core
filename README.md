@@ -342,7 +342,8 @@ Generate ready-to-paste config snippets from `/dashboard/tokens`:
   - Disabled plugins return `503 Service Unavailable`.
 
 - **Secrets & Infrastructure**
-  - Vault items are encrypted at rest with `AES-256-GCM` using `Argon2id`-derived keys.
+  - The vault is zero-knowledge: items are encrypted in the browser (`AES-GCM`, key derived with `PBKDF2-SHA512` at 600,000+ iterations) and the server only stores and syncs opaque ciphertext.
+  - API token secrets are encrypted at rest with `AES-256-GCM` using an `Argon2id`-derived key.
   - Sensitive fields (`password`, `token`, `secret`) are redacted from logs.
   - Uploads are checked by binary magic bytes (PNG, JPEG, WebP); SVG/XML files are blocked to prevent XSS.
   - Production Docker containers run as non-root (`USER node`).

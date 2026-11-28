@@ -206,10 +206,9 @@ export async function registerAuthPlugin(
       "TOKEN_ENCRYPTION_SECRET is required and must be at least 32 characters long. Boot failed.",
     );
   }
-  const vaultSecret = config.getOrDefault("VAULT_SECRET", "") || process.env["VAULT_SECRET"] || "";
-  if (tokenSecret === jwtSecret || (vaultSecret && tokenSecret === vaultSecret)) {
+  if (tokenSecret === jwtSecret) {
     throw new Error(
-      "TOKEN_ENCRYPTION_SECRET must be cryptographically independent from JWT_SECRET and VAULT_SECRET. Boot failed.",
+      "TOKEN_ENCRYPTION_SECRET must be cryptographically independent from JWT_SECRET. Boot failed.",
     );
   }
   const tokenEncryptionKey = deriveTokenKey(tokenSecret);

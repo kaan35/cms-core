@@ -172,6 +172,7 @@ function createAuditTestDb(): IDatabase {
         deleteMany: async () => ({ deletedCount: 0 }),
         countDocuments: async () => store.size,
         createIndex: async () => {},
+        dropIndex: async () => {},
       };
     },
   };

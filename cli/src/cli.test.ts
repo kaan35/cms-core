@@ -94,8 +94,6 @@ describe("CMS CLI Engine", { concurrency: 1 }, () => {
     assert.ok(envContent.includes("CLIENT_PORT=3000"));
     const secretMatch = envContent.match(/JWT_SECRET=([a-f0-9]{64})/);
     assert.ok(secretMatch, "JWT_SECRET should be a generated 64-character hex string");
-    const vaultSecretMatch = envContent.match(/VAULT_SECRET=([a-f0-9]{64})/);
-    assert.ok(vaultSecretMatch, "VAULT_SECRET should be a generated 64-character hex string");
     const tokenSecretMatch = envContent.match(/TOKEN_ENCRYPTION_SECRET=([a-f0-9]{64})/);
     assert.ok(
       tokenSecretMatch,
@@ -105,11 +103,6 @@ describe("CMS CLI Engine", { concurrency: 1 }, () => {
       tokenSecretMatch[1],
       secretMatch[1],
       "TOKEN_ENCRYPTION_SECRET must be distinct from JWT_SECRET",
-    );
-    assert.notEqual(
-      tokenSecretMatch[1],
-      vaultSecretMatch[1],
-      "TOKEN_ENCRYPTION_SECRET must be distinct from VAULT_SECRET",
     );
 
     // 3. auto-update.sh check

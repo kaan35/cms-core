@@ -30,6 +30,7 @@ function makeDb(alreadyApplied: string[] = []): {
     deleteMany: async () => ({ deletedCount: 0 }),
     countDocuments: async () => alreadyApplied.length,
     createIndex: async () => {},
+    dropIndex: async () => {},
   };
 
   const db: IDatabase = {
