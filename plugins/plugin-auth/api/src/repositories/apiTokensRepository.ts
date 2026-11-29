@@ -31,7 +31,6 @@ export interface ApiTokenFilter {
   search?: string | undefined;
   scope?: "all" | "full" | "scoped" | undefined;
   status?: "all" | "active" | "revoked" | "expired" | undefined;
-  userId?: string | undefined;
 }
 
 export class ApiTokensRepository {

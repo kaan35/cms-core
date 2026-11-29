@@ -7,21 +7,23 @@ import {
   ValidationError,
   buildPaginatedResult,
 } from "@cms/core";
-import {
-  type CreateRoleInput,
-  type UpdateRoleInput,
-  validateCreateRole,
-  validateUpdateRole,
-} from "../domain/auth.rules.js";
+import type { CreateRoleInput, UpdateRoleInput } from "../domain/auth.rules.js";
 import { ADMIN_ROLE_NAME } from "../domain/permission.rules.js";
+import {
+  holdsWildcard,
+  samePermissionSet,
+  type PermissionActor,
+} from "../domain/privilege.rules.js";
 import type { RoleDoc, RolesRepository } from "../repositories/rolesRepository.js";
 import type { UsersRepository } from "../repositories/usersRepository.js";
+import { PrivilegePolicy } from "./PrivilegePolicy.js";
 
 export class RoleService {
   private readonly rolesRepo: RolesRepository;
   private readonly usersRepo: UsersRepository;
   private readonly hooks: IHookManager;
   private readonly logger: ILogger;
+  private readonly policy: PrivilegePolicy;
 
   constructor(
     rolesRepo: RolesRepository,
@@ -33,6 +35,7 @@ export class RoleService {
     this.usersRepo = usersRepo;
     this.hooks = hooks;
     this.logger = logger;
+    this.policy = new PrivilegePolicy(usersRepo, rolesRepo);
   }
 
   async listRoles(): Promise<RoleDoc[]> {
@@ -59,80 +62,79 @@ export class RoleService {
     return role;
   }
 
-  async createRole(input: unknown | CreateRoleInput, actorId?: string): Promise<RoleDoc> {
-    const validated =
-      typeof input === "object" && input !== null && "name" in input
-        ? (input as CreateRoleInput)
-        : validateCreateRole(input);
+  async createRole(input: CreateRoleInput, actor: PermissionActor): Promise<RoleDoc> {
+    this.policy.assertCanGrant(actor, input.permissions);
 
-    const existing = await this.rolesRepo.findByName(validated.name);
+    const existing = await this.rolesRepo.findByName(input.name);
     if (existing) {
       throw new ConflictError("A role with this name already exists");
     }
 
     const role = await this.rolesRepo.create({
-      name: validated.name,
-      description: validated.description,
-      permissions: validated.permissions,
+      name: input.name,
+      description: input.description,
+      permissions: input.permissions,
     });
 
     await this.hooks.emit(EVENTS.AUTH.ROLE_CREATED, {
       roleId: role.id,
       name: role.name,
-      actorId,
+      actorId: actor.id,
     });
     return role;
   }
 
-  async updateRole(
-    id: string,
-    input: unknown | UpdateRoleInput,
-    actorId?: string,
-  ): Promise<RoleDoc> {
+  async updateRole(id: string, input: UpdateRoleInput, actor: PermissionActor): Promise<RoleDoc> {
     const role = await this.rolesRepo.findById(id);
     if (!role) {
       throw new NotFoundError("Role not found");
     }
 
-    const validated =
-      typeof input === "object" && input !== null
-        ? (input as UpdateRoleInput)
-        : validateUpdateRole(input);
+    this.policy.assertCanModifyRole(actor, role);
 
-    if (
-      (role.isSystem || role.name === ADMIN_ROLE_NAME) &&
-      validated.name &&
-      validated.name !== role.name
-    ) {
+    const isSystemRole = role.isSystem || role.name === ADMIN_ROLE_NAME;
+    if (isSystemRole && input.name && input.name !== role.name) {
       throw new ForbiddenError(`The system role "${role.name}" cannot be renamed`);
     }
 
-    if (validated.name && validated.name !== role.name) {
-      const existing = await this.rolesRepo.findByName(validated.name);
+    if (input.permissions) {
+      if (isSystemRole && !samePermissionSet(input.permissions, role.permissions)) {
+        throw new ForbiddenError(`The permissions of the system role "${role.name}" are locked`);
+      }
+      this.policy.assertCanGrant(actor, input.permissions);
+      if (holdsWildcard(role.permissions) && !holdsWildcard(input.permissions)) {
+        await this.policy.assertAdministratorRemains({ ignoreRoleId: role.id });
+      }
+    }
+
+    if (input.name && input.name !== role.name) {
+      const existing = await this.rolesRepo.findByName(input.name);
       if (existing && existing.id !== id) {
         throw new ConflictError("A role with this name already exists");
       }
     }
 
     const updated = await this.rolesRepo.update(id, {
-      ...(validated.name ? { name: validated.name } : {}),
-      ...(validated.description !== undefined ? { description: validated.description } : {}),
-      ...(validated.permissions ? { permissions: validated.permissions } : {}),
+      ...(input.name ? { name: input.name } : {}),
+      ...(input.description !== undefined ? { description: input.description } : {}),
+      ...(input.permissions ? { permissions: input.permissions } : {}),
     });
 
     if (!updated) {
       throw new NotFoundError("Role not found");
     }
 
-    await this.hooks.emit(EVENTS.AUTH.ROLE_UPDATED, { roleId: id, actorId });
+    await this.hooks.emit(EVENTS.AUTH.ROLE_UPDATED, { roleId: id, actorId: actor.id });
     return updated;
   }
 
-  async deleteRole(id: string, actorId?: string): Promise<void> {
+  async deleteRole(id: string, actor: PermissionActor): Promise<void> {
     const role = await this.rolesRepo.findById(id);
     if (!role) {
       throw new NotFoundError("Role not found");
     }
+
+    this.policy.assertCanModifyRole(actor, role);
 
     if (role.isSystem || role.name === ADMIN_ROLE_NAME) {
       throw new ForbiddenError(`The system role "${role.name}" cannot be deleted`);
@@ -149,7 +151,7 @@ export class RoleService {
     await this.hooks.emit(EVENTS.AUTH.ROLE_DELETED, {
       roleId: id,
       name: role.name,
-      actorId,
+      actorId: actor.id,
     });
     this.logger.info("Role deleted", { roleId: id });
   }

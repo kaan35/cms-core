@@ -458,5 +458,39 @@ export function runDatabaseContract(harness: DatabaseContractHarness): void {
         await harness.teardown(db);
       }
     });
+
+    it("19. matches array fields by element, combines $or with $in on arrays and $ne exclusions", async () => {
+      const db = await harness.setup();
+      try {
+        type Doc = { id: string; status?: string; permissions?: string[]; roleIds: string[] };
+        const col = db.collection<Doc>("contract_array_membership");
+        await col.insertOne({ id: "direct", status: "active", permissions: ["*"], roleIds: [] });
+        await col.insertOne({ id: "via-role", permissions: [], roleIds: ["r1", "r2"] });
+        await col.insertOne({
+          id: "dormant",
+          status: "suspended",
+          permissions: ["*"],
+          roleIds: [],
+        });
+        await col.insertOne({
+          id: "plain",
+          status: "active",
+          permissions: ["a:b"],
+          roleIds: ["r3"],
+        });
+
+        assert.equal(await col.countDocuments({ permissions: "*" }), 2);
+
+        const holders = {
+          status: { $ne: "suspended" },
+          $or: [{ permissions: "*" }, { roleIds: { $in: ["r2", "r9"] } }],
+        };
+        assert.equal(await col.countDocuments(holders), 2);
+        assert.equal(await col.countDocuments({ ...holders, id: { $ne: "direct" } }), 1);
+        assert.equal(await col.countDocuments({ ...holders, id: { $ne: "via-role" } }), 1);
+      } finally {
+        await harness.teardown(db);
+      }
+    });
   });
 }

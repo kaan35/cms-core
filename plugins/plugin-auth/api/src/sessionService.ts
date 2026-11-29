@@ -43,11 +43,7 @@ export interface ISessionService {
     currentSessionId?: string,
     includeHistory?: boolean,
   ): Promise<ISessionInfo[]>;
-  deleteUserSession(
-    sessionId: string,
-    user: { id: string; permissions: string[] },
-    reason?: SessionRevokeReason,
-  ): Promise<void>;
+  deleteUserSession(sessionId: string, user: { id: string }): Promise<void>;
   revokeSession(sessionId: string, revokedBy?: string, reason?: SessionRevokeReason): Promise<void>;
   revokeUserSessions(
     userId: string,
@@ -197,20 +193,14 @@ export class SessionService implements ISessionService {
     }));
   }
 
-  async deleteUserSession(
-    sessionId: string,
-    user: { id: string; permissions: string[] },
-    reason: SessionRevokeReason = "self_revoked",
-  ): Promise<void> {
+  /** Self-service revocation: only the session owner may delete a session through this path. */
+  async deleteUserSession(sessionId: string, user: { id: string }): Promise<void> {
     const session = await this.sessionsRepo.findById(sessionId);
     if (!session) throw new NotFoundError("Session not found");
-    const isOwn = session.userId === user.id;
-    const canManageAll = user.permissions.includes("*") || user.permissions.includes("users:write");
-    if (!isOwn && !canManageAll) {
+    if (session.userId !== user.id) {
       throw new ForbiddenError("You can only delete your own sessions");
     }
-    const finalReason = isOwn ? reason : "admin_revoked";
-    await this.revokeSession(sessionId, user.id, finalReason);
+    await this.revokeSession(sessionId, user.id, "self_revoked");
   }
 
   async revokeSession(

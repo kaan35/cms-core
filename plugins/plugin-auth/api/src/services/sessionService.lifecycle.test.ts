@@ -14,6 +14,9 @@ import type { SessionDoc } from "../repositories/sessionsRepository.js";
 import { SessionsRepository } from "../repositories/sessionsRepository.js";
 import { SessionService } from "../sessionService.js";
 
+// Passed as a variable on purpose: permissions must have no effect on self-service deletion
+const caller = (id: string, permissions: string[]) => ({ id, permissions });
+
 describe("Session Lifecycle, Soft-Revocation, and Sliding Audit Suite", () => {
   const JWT_SECRET = "super-secret-audit-jwt-key-32-chars-long";
 
@@ -351,7 +354,7 @@ describe("Session Lifecycle, Soft-Revocation, and Sliding Audit Suite", () => {
       );
     });
 
-    it("deleteUserSession enforces ownership and users:write permission boundaries", async () => {
+    it("deleteUserSession is restricted to the session owner", async () => {
       const db = createInMemoryDb();
       const sessionsRepo = new SessionsRepository(db);
       const sessionService = new SessionService(sessionsRepo, JWT_SECRET, stubLogger, 24, 15);
@@ -360,41 +363,32 @@ describe("Session Lifecycle, Soft-Revocation, and Sliding Audit Suite", () => {
 
       // Non-owner without permission cannot delete session -> 403 Forbidden
       await assert.rejects(
-        () =>
-          sessionService.deleteUserSession(s1.sessionId, {
-            id: "user-other",
-            permissions: ["users:read"],
-          }),
+        () => sessionService.deleteUserSession(s1.sessionId, caller("user-other", ["users:read"])),
         ForbiddenError,
       );
 
       // Owner can delete own session -> reason defaults to self_revoked
-      await sessionService.deleteUserSession(s1.sessionId, {
-        id: "user-owner",
-        permissions: ["users:read"],
-      });
+      await sessionService.deleteUserSession(s1.sessionId, caller("user-owner", ["users:read"]));
       const s1Doc = await sessionsRepo.findById(s1.sessionId);
       assert.equal(s1Doc?.status, "revoked");
       assert.equal(s1Doc?.revokeReason, "self_revoked");
 
-      // Admin with users:write can delete other user's session -> reason admin_revoked
+      // users:write alone does not allow deleting another user's session here
       const s2 = await sessionService.createSession("user-owner-2", ["users:read"]);
-      await sessionService.deleteUserSession(s2.sessionId, {
-        id: "admin-user",
-        permissions: ["users:write"],
-      });
-      const s2Doc = await sessionsRepo.findById(s2.sessionId);
-      assert.equal(s2Doc?.status, "revoked");
-      assert.equal(s2Doc?.revokeReason, "admin_revoked");
-      assert.equal(s2Doc?.revokedBy, "admin-user");
+      await assert.rejects(
+        () =>
+          sessionService.deleteUserSession(
+            s2.sessionId,
+            caller("admin-user", ["users:write", "*"]),
+          ),
+        ForbiddenError,
+      );
+      assert.equal((await sessionsRepo.findById(s2.sessionId))?.status, "active");
 
       // Non-existent session throws NotFoundError
       await assert.rejects(
         () =>
-          sessionService.deleteUserSession("non-existent-session-id", {
-            id: "admin-user",
-            permissions: ["*"],
-          }),
+          sessionService.deleteUserSession("non-existent-session-id", caller("admin-user", ["*"])),
         NotFoundError,
       );
     });

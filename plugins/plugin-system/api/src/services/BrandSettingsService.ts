@@ -1,10 +1,6 @@
 import type { IHookManager, ILogger, ISettingsService } from "@cms/core";
 import { EVENTS } from "@cms/core";
-import {
-  type NavigationMenuItem,
-  type UpdateSettingsInput,
-  validateUpdateSettings,
-} from "../domain/system.rules.js";
+import type { NavigationMenuItem, UpdateSettingsInput } from "../domain/system.rules.js";
 
 export class BrandSettingsService {
   private readonly settingsService: ISettingsService;
@@ -69,8 +65,7 @@ export class BrandSettingsService {
     };
   }
 
-  async updateSettings(input: unknown | UpdateSettingsInput, actorId?: string) {
-    const validated = validateUpdateSettings(input);
+  async updateSettings(validated: UpdateSettingsInput, actorId?: string) {
     const updates: Promise<void>[] = [];
 
     if (validated.adminTitle !== undefined) {

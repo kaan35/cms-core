@@ -10,6 +10,9 @@ import { UsersRepository } from "../repositories/usersRepository.js";
 import { SessionService } from "../sessionService.js";
 import { UserService } from "./UserService.js";
 
+// Passed as a variable on purpose: permissions must have no effect on self-service deletion
+const caller = (id: string, permissions: string[]) => ({ id, permissions });
+
 const stubLogger: ILogger = {
   debug: () => {},
   info: () => {},
@@ -336,7 +339,11 @@ describe("Comprehensive Session Lifecycle & Security QA Audit", () => {
       assert.equal((await sessionService.validateAndSlideSession(s2.token)).id, user.id);
 
       // Admin suspends user
-      await userService.updateUser(user.id, { status: "suspended" }, "admin-999");
+      await userService.updateUser(
+        user.id,
+        { status: "suspended" },
+        { id: "admin-999", permissions: ["*"] },
+      );
 
       // Verify sessions are marked revoked with user_suspended in DB
       const session1Doc = await sessionsRepo.findById(s1.sessionId);
@@ -358,7 +365,11 @@ describe("Comprehensive Session Lifecycle & Security QA Audit", () => {
       );
 
       // Admin reactivates the user
-      await userService.updateUser(user.id, { status: "active" }, "admin-999");
+      await userService.updateUser(
+        user.id,
+        { status: "active" },
+        { id: "admin-999", permissions: ["*"] },
+      );
 
       // RESURRECT IMMUNITY ASSERTION: Old sessions must REMAIN revoked
       const session1After = await sessionsRepo.findById(s1.sessionId);
@@ -418,7 +429,7 @@ describe("Comprehensive Session Lifecycle & Security QA Audit", () => {
       await userService.updateUser(
         user.id,
         { password: "NewStrongPassword2026!#" },
-        "user-self-or-admin",
+        { id: "user-self-or-admin", permissions: ["*"] },
       );
 
       // Assert DB state: revoked with reason password_changed
@@ -625,11 +636,7 @@ describe("Comprehensive Session Lifecycle & Security QA Audit", () => {
 
       // User A attempts to delete User B's session
       await assert.rejects(
-        () =>
-          service.deleteUserSession(sessionB.sessionId, {
-            id: "user-A",
-            permissions: ["pages:read"], // Lacks users:write or *
-          }),
+        () => service.deleteUserSession(sessionB.sessionId, caller("user-A", ["pages:read"])),
         (err: Error) => {
           assert.ok(err instanceof ForbiddenError);
           assert.equal(err.message, "You can only delete your own sessions");
@@ -642,32 +649,26 @@ describe("Comprehensive Session Lifecycle & Security QA Audit", () => {
       assert.equal(bDoc?.status, "active");
 
       // User A CAN delete their own session
-      await service.deleteUserSession(sessionA.sessionId, {
-        id: "user-A",
-        permissions: [],
-      });
+      await service.deleteUserSession(sessionA.sessionId, caller("user-A", []));
       const aDoc = await sessionsRepo.findById(sessionA.sessionId);
       assert.equal(aDoc?.status, "revoked");
       assert.equal(aDoc?.revokeReason, "self_revoked");
     });
 
-    it("admin with users:write permission can delete any user's session with admin_revoked", async () => {
+    it("even a wildcard administrator cannot delete another user's session through the self-service path", async () => {
       const db = createAuditTestDb();
       const sessionsRepo = new SessionsRepository(db);
       const service = new SessionService(sessionsRepo, jwtSecret, stubLogger);
 
       const sessionB = await service.createSession("user-B", []);
 
-      // Admin deletes User B's session
-      await service.deleteUserSession(sessionB.sessionId, {
-        id: "admin-1",
-        permissions: ["users:write"],
-      });
-
-      const bDoc = await sessionsRepo.findById(sessionB.sessionId);
-      assert.equal(bDoc?.status, "revoked");
-      assert.equal(bDoc?.revokeReason, "admin_revoked");
-      assert.equal(bDoc?.revokedBy, "admin-1");
+      for (const permissions of [["users:write"], ["*"]]) {
+        await assert.rejects(
+          () => service.deleteUserSession(sessionB.sessionId, caller("admin-1", permissions)),
+          ForbiddenError,
+        );
+      }
+      assert.equal((await sessionsRepo.findById(sessionB.sessionId))?.status, "active");
     });
   });
 

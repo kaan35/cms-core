@@ -1,5 +1,6 @@
 import type { IDatabase, IHookManager, ILogger, ISettingsService, PluginLoader } from "@cms/core";
 import { EVENTS, NotFoundError, buildPaginatedResult } from "@cms/core";
+import type { UpdateSettingsInput } from "../domain/system.rules.js";
 import type {
   AuditLogDoc,
   AuditLogFilterOptions,
@@ -67,7 +68,7 @@ export class SystemService {
     return this.brandSettingsService.getSettings();
   }
 
-  async updateSettings(patch: unknown, actorId?: string) {
+  async updateSettings(patch: UpdateSettingsInput, actorId?: string) {
     return this.brandSettingsService.updateSettings(patch, actorId);
   }
 

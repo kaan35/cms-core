@@ -1,15 +1,9 @@
 import type { PluginLoader } from "@cms/core";
-import {
-  EVENTS,
-  HookManager,
-  NotFoundError,
-  SettingsService,
-  ValidationError,
-  stubLogger,
-} from "@cms/core";
+import { EVENTS, HookManager, NotFoundError, SettingsService, stubLogger } from "@cms/core";
 import { createInMemoryDb } from "@cms/core/testing";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { UpdateSettingsSchema } from "./domain/system.rules.js";
 import { AuditLogRepository } from "./repositories/auditLogRepository.js";
 import { PluginsRepository } from "./repositories/pluginsRepository.js";
 import { SystemService } from "./systemService.js";
@@ -71,11 +65,8 @@ describe("SystemService", () => {
     assert.equal(initial.brandColor, "#3b82f6");
     assert.equal(initial.brandFont, "Inter");
 
-    // Invalid hex color should throw ValidationError
-    await assert.rejects(
-      async () => service.updateSettings({ brandColor: "invalid-color" }),
-      ValidationError,
-    );
+    // Invalid hex colors are rejected by the schema at the route boundary
+    assert.equal(UpdateSettingsSchema.safeParse({ brandColor: "invalid-color" }).success, false);
 
     const updated = await service.updateSettings({
       brandColor: "#ff00aa",

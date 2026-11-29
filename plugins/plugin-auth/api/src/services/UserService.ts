@@ -6,17 +6,18 @@ import {
   ValidationError,
   buildPaginatedResult,
 } from "@cms/core";
-import {
-  type CreateUserInput,
-  type UpdateUserInput,
-  validateCreateUser,
-  validateUpdateUser,
-} from "../domain/auth.rules.js";
+import type { CreateUserInput, UpdateUserInput } from "../domain/auth.rules.js";
 import { hashPassword, validatePasswordStrength } from "../domain/password.rules.js";
+import {
+  holdsWildcard,
+  mergeEffectivePermissions,
+  type PermissionActor,
+} from "../domain/privilege.rules.js";
 import type { ApiTokensRepository } from "../repositories/apiTokensRepository.js";
-import type { RolesRepository } from "../repositories/rolesRepository.js";
+import type { RoleDoc, RolesRepository } from "../repositories/rolesRepository.js";
 import type { SessionsRepository } from "../repositories/sessionsRepository.js";
 import type { UserDoc, UsersRepository } from "../repositories/usersRepository.js";
+import { PrivilegePolicy } from "./PrivilegePolicy.js";
 
 export class UserService {
   private readonly usersRepo: UsersRepository;
@@ -27,6 +28,7 @@ export class UserService {
   private readonly saltRounds: number;
   private readonly apiTokensRepo?: ApiTokensRepository | undefined;
   private readonly cache?: ICache | undefined;
+  private readonly policy: PrivilegePolicy;
 
   constructor(
     usersRepo: UsersRepository,
@@ -46,6 +48,67 @@ export class UserService {
     this.saltRounds = saltRounds;
     this.apiTokensRepo = apiTokensRepo;
     this.cache = cache;
+    this.policy = new PrivilegePolicy(usersRepo, rolesRepo);
+  }
+
+  /**
+   * Resolves the target's effective permissions and rejects the actor when they
+   * exceed its own. Used for every operation that acts on another account.
+   */
+  async assertActorCanManage(targetId: string, actor: PermissionActor): Promise<void> {
+    const user = await this.usersRepo.findById(targetId);
+    if (!user) {
+      throw new NotFoundError("User not found");
+    }
+    const roles = await this.rolesRepo.findByIds(user.roleIds ?? []);
+    this.policy.assertCanModifyUser(actor, this.effectivePermissions(user.permissions, roles));
+  }
+
+  /**
+   * Revokes every active API token of `userId` and purges their auth cache entries.
+   * Returns how many tokens were active.
+   */
+  private async revokeActiveApiTokens(userId: string, reason: string): Promise<number> {
+    if (!this.apiTokensRepo) {
+      return 0;
+    }
+    const tokens = await this.apiTokensRepo.findByUserId(userId);
+    const active = tokens.filter((token) => !token.revokedAt);
+    await this.apiTokensRepo.revokeByUserId(userId, reason);
+    if (this.cache) {
+      const keys = tokens.filter((t) => t.tokenHash).map((t) => `cms:auth:token:${t.tokenHash}`);
+      if (keys.length > 0) {
+        await this.cache.del(...keys);
+      }
+    }
+    return active.length;
+  }
+
+  /** Admin action for compromised accounts: revokes all of a user's API tokens. */
+  async revokeUserApiTokens(id: string, actor: PermissionActor): Promise<number> {
+    await this.assertActorCanManage(id, actor);
+    if (!this.apiTokensRepo) {
+      throw new Error("API token revocation is not configured");
+    }
+    const count = await this.revokeActiveApiTokens(id, "admin_revoked");
+    await this.hooks.emit(EVENTS.AUTH.API_TOKENS_REVOKED, {
+      userId: id,
+      actorId: actor.id,
+      count,
+      reason: "admin_revoked",
+    });
+    this.logger.info("Admin revoked API tokens for user", { userId: id, actorId: actor.id, count });
+    return count;
+  }
+
+  private effectivePermissions(
+    directPermissions: readonly string[] | undefined,
+    roles: readonly RoleDoc[],
+  ): string[] {
+    return mergeEffectivePermissions(
+      directPermissions,
+      roles.map((role) => role.permissions ?? []),
+    );
   }
 
   async listUsers(
@@ -121,9 +184,8 @@ export class UserService {
     };
   }
 
-  async createUser(input: unknown | CreateUserInput, actorId?: string) {
-    const validated = validateCreateUser(input);
-
+  async createUser(validated: CreateUserInput, actor: PermissionActor) {
+    const actorId = actor.id;
     const email = validated.email;
     const pwdVal = validatePasswordStrength(validated.password);
     if (!pwdVal.valid) {
@@ -136,18 +198,23 @@ export class UserService {
     }
 
     let roleIds = validated.roleIds || [];
+    let assignedRoles: RoleDoc[] = [];
     if (roleIds.length > 0) {
-      const roles = await this.rolesRepo.findByIds(roleIds);
-      if (roles.length !== roleIds.length) {
+      assignedRoles = await this.rolesRepo.findByIds(roleIds);
+      if (assignedRoles.length !== roleIds.length) {
         throw new ValidationError("One or more assigned role IDs do not exist");
       }
-      roleIds = roles.map((r) => r.id);
+      roleIds = assignedRoles.map((r) => r.id);
     } else if (validated.role) {
       const matched = await this.rolesRepo.findByName(validated.role);
       if (matched) {
+        assignedRoles = [matched];
         roleIds = [matched.id];
       }
     }
+
+    this.policy.assertCanGrantRoles(actor, assignedRoles);
+    this.policy.assertCanGrant(actor, validated.permissions ?? []);
 
     const passwordHash = await hashPassword(validated.password, this.saltRounds);
     const user = await this.usersRepo.create({
@@ -176,15 +243,19 @@ export class UserService {
     };
   }
 
-  async updateUser(id: string, input: unknown | UpdateUserInput, actorId?: string) {
+  async updateUser(id: string, validated: UpdateUserInput, actor: PermissionActor) {
+    const actorId = actor.id;
     const user = await this.usersRepo.findById(id);
     if (!user) {
       throw new NotFoundError("User not found");
     }
 
-    const validated = validateUpdateUser(input);
+    const currentRoles = await this.rolesRepo.findByIds(user.roleIds ?? []);
+    const currentPermissions = this.effectivePermissions(user.permissions, currentRoles);
+    this.policy.assertCanModifyUser(actor, currentPermissions);
 
     const patch: Partial<UserDoc> = {};
+    let assignedRoles: RoleDoc[] | undefined;
 
     if (validated.email && validated.email !== user.email) {
       const existing = await this.usersRepo.findByEmail(validated.email);
@@ -204,24 +275,42 @@ export class UserService {
         if (roles.length !== validated.roleIds.length) {
           throw new ValidationError("One or more assigned role IDs do not exist");
         }
+        assignedRoles = roles;
         patch.roleIds = roles.map((r) => r.id);
       } else {
+        assignedRoles = [];
         patch.roleIds = [];
       }
     } else if (validated.role !== undefined) {
-      const matched = await this.rolesRepo.findByName(validated.role);
+      const matched =
+        (await this.rolesRepo.findByName(validated.role)) ??
+        (await this.rolesRepo.findById(validated.role));
       if (matched) {
+        assignedRoles = [matched];
         patch.roleIds = [matched.id];
-      } else {
-        const byId = await this.rolesRepo.findById(validated.role);
-        if (byId) {
-          patch.roleIds = [byId.id];
-        }
       }
     }
 
     if (validated.permissions !== undefined) {
       patch.permissions = validated.permissions;
+    }
+
+    if (assignedRoles) {
+      this.policy.assertCanGrantRoles(actor, assignedRoles);
+    }
+    if (validated.permissions !== undefined) {
+      this.policy.assertCanGrant(actor, validated.permissions);
+    }
+
+    const nextStatus = validated.status ?? user.status;
+    const nextPermissions = this.effectivePermissions(
+      patch.permissions ?? user.permissions,
+      assignedRoles ?? currentRoles,
+    );
+    const wasActiveAdministrator = user.status !== "suspended" && holdsWildcard(currentPermissions);
+    const staysActiveAdministrator = nextStatus !== "suspended" && holdsWildcard(nextPermissions);
+    if (wasActiveAdministrator && !staysActiveAdministrator) {
+      await this.policy.assertAdministratorRemains({ excludeUserId: user.id });
     }
 
     if (validated.status !== undefined) {
@@ -278,18 +367,7 @@ export class UserService {
 
     if (validated.status === "suspended") {
       await this.sessionsRepo.revokeByUserId(user.id, actorId, "user_suspended");
-      if (this.apiTokensRepo) {
-        const userTokens = await this.apiTokensRepo.findByUserId(user.id);
-        await this.apiTokensRepo.revokeByUserId(user.id, "user_suspended");
-        if (this.cache && userTokens.length > 0) {
-          const keys = userTokens
-            .filter((t) => t.tokenHash)
-            .map((t) => `cms:auth:token:${t.tokenHash}`);
-          if (keys.length > 0) {
-            await this.cache.del(...keys);
-          }
-        }
-      }
+      await this.revokeActiveApiTokens(user.id, "user_suspended");
       await this.hooks.emit(EVENTS.AUTH.SESSION_REVOKED, {
         userId: user.id,
         actorId,
@@ -360,8 +438,9 @@ export class UserService {
     };
   }
 
-  async deleteUser(id: string, currentUserId: string, actorId?: string) {
-    if (id === currentUserId) {
+  async deleteUser(id: string, actor: PermissionActor) {
+    const actorId = actor.id;
+    if (id === actor.id) {
       throw new ValidationError("You cannot delete your own account");
     }
     const user = await this.usersRepo.findById(id);
@@ -369,20 +448,16 @@ export class UserService {
       throw new NotFoundError("User not found");
     }
 
+    const roles = await this.rolesRepo.findByIds(user.roleIds ?? []);
+    const targetPermissions = this.effectivePermissions(user.permissions, roles);
+    this.policy.assertCanModifyUser(actor, targetPermissions);
+    if (user.status !== "suspended" && holdsWildcard(targetPermissions)) {
+      await this.policy.assertAdministratorRemains({ excludeUserId: user.id });
+    }
+
     await this.usersRepo.delete(id);
     await this.sessionsRepo.revokeByUserId(id, actorId, "admin_revoked");
-    if (this.apiTokensRepo) {
-      const userTokens = await this.apiTokensRepo.findByUserId(id);
-      await this.apiTokensRepo.revokeByUserId(id, "user_deleted");
-      if (this.cache && userTokens.length > 0) {
-        const keys = userTokens
-          .filter((t) => t.tokenHash)
-          .map((t) => `cms:auth:token:${t.tokenHash}`);
-        if (keys.length > 0) {
-          await this.cache.del(...keys);
-        }
-      }
-    }
+    await this.revokeActiveApiTokens(id, "user_deleted");
     await this.hooks.emit(EVENTS.AUTH.SESSION_REVOKED, {
       userId: id,
       actorId,

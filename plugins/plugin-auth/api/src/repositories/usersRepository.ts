@@ -89,6 +89,25 @@ export class UsersRepository {
     return this.collection.find({ roleIds: roleId });
   }
 
+  /**
+   * Counts non-suspended users who hold the wildcard permission directly or through
+   * one of `wildcardRoleIds`, optionally ignoring a single user.
+   */
+  async countActiveWildcardHolders(
+    wildcardRoleIds: string[],
+    excludeUserId?: string,
+  ): Promise<number> {
+    const holders: Record<string, unknown>[] = [{ permissions: "*" }];
+    if (wildcardRoleIds.length > 0) {
+      holders.push({ roleIds: { $in: wildcardRoleIds } });
+    }
+    return this.collection.countDocuments({
+      status: { $ne: "suspended" },
+      ...(excludeUserId ? { id: { $ne: excludeUserId } } : {}),
+      $or: holders,
+    });
+  }
+
   async countFilter(filter: Record<string, unknown>): Promise<number> {
     return this.collection.countDocuments(filter);
   }

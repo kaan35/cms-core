@@ -173,10 +173,47 @@ describe("ApiTokenService", () => {
       ForbiddenError,
     );
 
-    // Foreign user with wildcard permission can revoke
-    await assert.doesNotReject(async () =>
-      service.revokeToken(token.id, { id: "admin-user", permissions: ["*"] }),
+    // A wildcard holder without an owner authorizer is rejected (fail closed)
+    await assert.rejects(
+      async () => service.revokeToken(token.id, { id: "admin-user", permissions: ["*"] }),
+      ForbiddenError,
     );
+    assert.ok(!(await repo.findById(token.id))?.revokedAt);
+
+    // A foreign user holding users:write is rejected when the owner outranks them
+    const rejectOutranking = async () => {
+      throw new ForbiddenError("You cannot modify a user whose privileges exceed your own");
+    };
+    await assert.rejects(
+      async () =>
+        service.revokeToken(
+          token.id,
+          { id: "manager-user", permissions: ["users:write"] },
+          rejectOutranking,
+        ),
+      ForbiddenError,
+    );
+    assert.ok(!(await repo.findById(token.id))?.revokedAt);
+
+    // The owner authorizer is not enough without users:write
+    await assert.rejects(
+      async () =>
+        service.revokeToken(token.id, { id: "foreign-user", permissions: [] }, async () => {}),
+      ForbiddenError,
+    );
+
+    // A foreign user holding users:write may revoke once the owner check passes
+    const authorizedOwners: string[] = [];
+    await assert.doesNotReject(async () =>
+      service.revokeToken(
+        token.id,
+        { id: "manager-user", permissions: ["users:write"] },
+        async (ownerId) => {
+          authorizedOwners.push(ownerId);
+        },
+      ),
+    );
+    assert.deepEqual(authorizedOwners, ["user-owner"]);
 
     // Token should now be soft-revoked
     const revoked1 = await repo.findById(token.id);
@@ -188,14 +225,6 @@ describe("ApiTokenService", () => {
       async () => service.revokeToken("non-existent-id", { id: "user-owner", permissions: [] }),
       NotFoundError,
     );
-
-    // User with users:write permission can revoke
-    const { token: token2 } = await service.createToken("user-owner-2", "My Token 2");
-    await assert.doesNotReject(async () =>
-      service.revokeToken(token2.id, { id: "manager-user", permissions: ["users:write"] }),
-    );
-    const revoked2 = await repo.findById(token2.id);
-    assert.ok(revoked2?.revokedAt);
 
     // Owner can revoke their own token
     const { token: token3 } = await service.createToken("user-owner-3", "My Token 3");
@@ -235,19 +264,13 @@ describe("ApiTokenService", () => {
     const revealed = await service.revealToken(token.id, { id: "user-owner", permissions: [] });
     assert.strictEqual(revealed, rawToken);
 
-    // Admin with wildcard permission can reveal
-    const adminRevealed = await service.revealToken(token.id, {
-      id: "admin-user",
-      permissions: ["*"],
-    });
-    assert.strictEqual(adminRevealed, rawToken);
-
-    // User with users:write permission can reveal
-    const managerRevealed = await service.revealToken(token.id, {
-      id: "manager-user",
-      permissions: ["users:write"],
-    });
-    assert.strictEqual(managerRevealed, rawToken);
+    // Not even a wildcard administrator or a users:write holder can read someone else's token
+    for (const permissions of [["*"], ["users:write"], ["users:*"]]) {
+      await assert.rejects(
+        async () => service.revealToken(token.id, { id: "admin-user", permissions }),
+        ForbiddenError,
+      );
+    }
   });
 
   it("enforces IDOR and permission checks on revealToken", async () => {

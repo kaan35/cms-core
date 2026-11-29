@@ -31,6 +31,10 @@ export class RolesRepository {
     return this.collection.findOne({ id });
   }
 
+  async findByPermission(permission: string): Promise<RoleDoc[]> {
+    return this.collection.find({ permissions: permission });
+  }
+
   async findByIds(ids: string[]): Promise<RoleDoc[]> {
     if (!ids || ids.length === 0) return [];
     return this.collection.find({

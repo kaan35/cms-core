@@ -6,6 +6,9 @@ import {
   AuthIdParamSchema,
   CreateUserSchema,
   OkResponseSchema,
+  RevokeUserSessionsResponseSchema,
+  RevokeUserSessionsSchema,
+  type RevokeUserSessionsInput,
   SessionsListResponseSchema,
   UpdateUserSchema,
   UserListResponseSchema,
@@ -57,31 +60,17 @@ export function registerUserRoutes(
     userCtrl.revokeUserSession.bind(userCtrl),
   );
 
-  app.post<{ Params: AuthIdParam }>(
+  app.post<{ Params: AuthIdParam; Body: RevokeUserSessionsInput }>(
     "/users/:id/sessions/revoke-all",
     {
       schema: {
         tags: ["Auth"],
-        summary: "Revoke all active sessions for a specific user (Admin)",
+        summary:
+          "Revoke all active sessions for a specific user, optionally including API tokens (Admin)",
         security: [{ cookieAuth: [] }, { csrfToken: [] }],
         params: AuthIdParamSchema,
-        response: { 200: OkResponseSchema },
-      },
-      preHandler: [authenticate, verifyCsrf, checkPermission(PERMISSIONS.AUTH.USERS_WRITE)],
-    },
-    userCtrl.revokeAllUserSessions.bind(userCtrl),
-  );
-
-  // Backward compatible DELETE /users/:id/sessions
-  app.delete<{ Params: AuthIdParam }>(
-    "/users/:id/sessions",
-    {
-      schema: {
-        tags: ["Auth"],
-        summary: "Revoke all sessions for a specific user (Admin)",
-        security: [{ cookieAuth: [] }, { csrfToken: [] }],
-        params: AuthIdParamSchema,
-        response: { 200: OkResponseSchema },
+        body: RevokeUserSessionsSchema,
+        response: { 200: RevokeUserSessionsResponseSchema },
       },
       preHandler: [authenticate, verifyCsrf, checkPermission(PERMISSIONS.AUTH.USERS_WRITE)],
     },

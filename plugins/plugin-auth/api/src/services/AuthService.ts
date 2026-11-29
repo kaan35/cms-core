@@ -3,7 +3,6 @@ import {
   ConflictError,
   EVENTS,
   ForbiddenError,
-  NotFoundError,
   UnauthorizedError,
   ValidationError,
 } from "@cms/core";
@@ -213,18 +212,8 @@ export class AuthService {
     return this.sessionService.listUserSessions(userId, currentSessionId, includeHistory);
   }
 
-  async deleteSession(
-    sessionId: string,
-    user: { id: string; permissions: string[] },
-  ): Promise<void> {
-    return this.sessionService.deleteUserSession(sessionId, user, "self_revoked");
-  }
-
-  async revokeAllUserSessions(userId: string, actorId?: string): Promise<void> {
-    const targetUser = await this.usersRepo.findById(userId);
-    if (!targetUser) throw new NotFoundError("User not found");
-    await this.sessionService.revokeUserSessions(userId, actorId, "admin_revoked");
-    this.logger.info("Admin revoked all sessions for user", { userId, actorId });
+  async deleteSession(sessionId: string, user: { id: string }): Promise<void> {
+    return this.sessionService.deleteUserSession(sessionId, user);
   }
 
   async revokeAllSessions(actorId?: string): Promise<void> {

@@ -3,7 +3,6 @@ import {
   PERMISSIONS,
   SearchPaginationQuerySchema,
   createPaginatedResponseSchema,
-  validateWithSchema,
 } from "@cms/core";
 import { z } from "zod";
 
@@ -164,12 +163,3 @@ export interface SystemSettingsDoc {
 }
 
 export type SettingsDoc = SystemSettingsDoc;
-
-// Validation Helpers
-export function validateUpdateSettings(input: unknown): UpdateSettingsInput {
-  return validateWithSchema(UpdateSettingsSchema, input, "Invalid system settings payload");
-}
-
-export function validateTogglePlugin(input: unknown): TogglePluginInput {
-  return validateWithSchema(TogglePluginSchema, input, "Invalid plugin toggle payload");
-}

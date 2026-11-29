@@ -1,4 +1,3 @@
-import type { ICollection, IDatabase } from "@cms/core";
 import {
   ConfigService,
   HookManager,
@@ -7,6 +6,7 @@ import {
   RedirectsService,
   SettingsService,
 } from "@cms/core";
+import { createInMemoryDb } from "@cms/core/testing";
 import cookie from "@fastify/cookie";
 import rateLimit from "@fastify/rate-limit";
 import Fastify from "fastify";
@@ -14,208 +14,8 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { initAuthMigration, registerAuthPlugin } from "./index.js";
 
-function makeInMemoryDb(): IDatabase {
-  const collections = new Map<string, Map<string, Record<string, unknown>>>();
-
-  function getColStore(name: string) {
-    if (!collections.has(name)) {
-      collections.set(name, new Map());
-    }
-    return collections.get(name)!;
-  }
-
-  const db: IDatabase = {
-    connect: async () => {},
-    disconnect: async () => {},
-    isAlive: async () => true,
-    collection: <T extends Record<string, unknown>>(name: string): ICollection<T> => {
-      const store = getColStore(name);
-
-      return {
-        findOne: async (filter: Record<string, unknown>) => {
-          for (const doc of store.values()) {
-            let match = true;
-            for (const [k, v] of Object.entries(filter)) {
-              if (doc[k] !== v) {
-                match = false;
-                break;
-              }
-            }
-            if (match) return { ...doc } as unknown as T;
-          }
-          return null;
-        },
-        find: async (filter: Record<string, unknown> = {}, options = {}) => {
-          let docs = Array.from(store.values());
-          if (Object.keys(filter).length > 0) {
-            docs = docs.filter((doc) => {
-              if (Array.isArray(filter["$or"])) {
-                return (filter["$or"] as Record<string, unknown>[]).some((subFilter) => {
-                  return Object.entries(subFilter).every(([k, v]) => {
-                    if (typeof v === "object" && v !== null && "$in" in v) {
-                      const ids = (v as { $in: string[] })["$in"];
-                      return ids.includes(doc[k] as string);
-                    }
-                    if (typeof v === "object" && v !== null && "$regex" in v) {
-                      const pattern = (v as { $regex: string }).$regex;
-                      const options = (v as { $options?: string }).$options || "";
-                      const reg = new RegExp(pattern, options);
-                      return typeof doc[k] === "string" && reg.test(doc[k] as string);
-                    }
-                    return doc[k] === v;
-                  });
-                });
-              }
-              for (const [k, v] of Object.entries(filter)) {
-                if (typeof v === "object" && v !== null && "$in" in v) {
-                  const ids = (v as { $in: string[] })["$in"];
-                  if (!ids.includes(doc[k] as string)) return false;
-                } else if (typeof v === "object" && v !== null && "$regex" in v) {
-                  const pattern = (v as { $regex: string }).$regex;
-                  const options = (v as { $options?: string }).$options || "";
-                  const reg = new RegExp(pattern, options);
-                  if (typeof doc[k] !== "string" || !reg.test(doc[k] as string)) return false;
-                } else if (doc[k] !== v) {
-                  return false;
-                }
-              }
-              return true;
-            });
-          }
-          if (options.skip) docs = docs.slice(options.skip);
-          if (options.limit) docs = docs.slice(0, options.limit);
-          return docs.map((d) => ({ ...d })) as unknown as T[];
-        },
-        insertOne: async (doc: Record<string, unknown>) => {
-          const id = (doc["id"] as string) || (doc["key"] as string) || String(store.size + 1);
-          store.set(id, { ...doc, id });
-        },
-        insertMany: async () => {},
-        updateOne: async (
-          filter: Record<string, unknown>,
-          update: Record<string, unknown>,
-          options = {},
-        ) => {
-          let targetId: string | null = null;
-          for (const [id, doc] of store.entries()) {
-            let match = true;
-            for (const [k, v] of Object.entries(filter)) {
-              if (doc[k] !== v) {
-                match = false;
-                break;
-              }
-            }
-            if (match) {
-              targetId = id;
-              break;
-            }
-          }
-
-          if (!targetId && options.upsert) {
-            targetId =
-              (filter["id"] as string) || (filter["key"] as string) || String(store.size + 1);
-            store.set(targetId, { ...filter, id: targetId });
-          }
-
-          if (targetId) {
-            const existing = store.get(targetId)!;
-            if (update["$set"]) {
-              Object.assign(existing, update["$set"]);
-            } else {
-              Object.assign(existing, update);
-            }
-          }
-        },
-        updateMany: async (filter: Record<string, unknown>, update: Record<string, unknown>) => {
-          let modifiedCount = 0;
-          for (const doc of store.values()) {
-            let match = true;
-            for (const [k, v] of Object.entries(filter)) {
-              if (doc[k] !== v) {
-                match = false;
-                break;
-              }
-            }
-            if (match) {
-              if (update["$set"]) {
-                Object.assign(doc, update["$set"]);
-              } else {
-                Object.assign(doc, update);
-              }
-              modifiedCount++;
-            }
-          }
-          return { modifiedCount };
-        },
-        deleteOne: async (filter: Record<string, unknown>) => {
-          if (Object.keys(filter).length === 0) {
-            store.clear();
-            return;
-          }
-          for (const [id, doc] of store.entries()) {
-            let match = true;
-            for (const [k, v] of Object.entries(filter)) {
-              if (doc[k] !== v) {
-                match = false;
-                break;
-              }
-            }
-            if (match) {
-              store.delete(id);
-              return;
-            }
-          }
-        },
-        deleteMany: async () => ({ deletedCount: 0 }),
-        countDocuments: async (filter: Record<string, unknown> = {}) => {
-          if (!filter || Object.keys(filter).length === 0) return store.size;
-          let docs = Array.from(store.values());
-          docs = docs.filter((doc) => {
-            if (Array.isArray(filter["$or"])) {
-              return (filter["$or"] as Record<string, unknown>[]).some((subFilter) => {
-                return Object.entries(subFilter).every(([k, v]) => {
-                  if (typeof v === "object" && v !== null && "$in" in v) {
-                    const ids = (v as { $in: string[] })["$in"];
-                    return ids.includes(doc[k] as string);
-                  }
-                  if (typeof v === "object" && v !== null && "$regex" in v) {
-                    const pattern = (v as { $regex: string }).$regex;
-                    const options = (v as { $options?: string }).$options || "";
-                    const reg = new RegExp(pattern, options);
-                    return typeof doc[k] === "string" && reg.test(doc[k] as string);
-                  }
-                  return doc[k] === v;
-                });
-              });
-            }
-            for (const [k, v] of Object.entries(filter)) {
-              if (typeof v === "object" && v !== null && "$in" in v) {
-                const ids = (v as { $in: string[] })["$in"];
-                if (!ids.includes(doc[k] as string)) return false;
-              } else if (typeof v === "object" && v !== null && "$regex" in v) {
-                const pattern = (v as { $regex: string }).$regex;
-                const options = (v as { $options?: string }).$options || "";
-                const reg = new RegExp(pattern, options);
-                if (typeof doc[k] !== "string" || !reg.test(doc[k] as string)) return false;
-              } else if (doc[k] !== v) {
-                return false;
-              }
-            }
-            return true;
-          });
-          return docs.length;
-        },
-        createIndex: async () => {},
-        dropIndex: async () => {},
-      };
-    },
-  };
-
-  return db;
-}
-
 async function setupTestApp(envOverrides: Record<string, string> = {}) {
-  const db = makeInMemoryDb();
+  const db = createInMemoryDb();
   const config = new ConfigService({
     JWT_SECRET: "test-super-secret-key-32-chars-long",
     TOKEN_ENCRYPTION_SECRET: "test-token-encryption-secret-32-chars-long",
@@ -505,80 +305,6 @@ describe("plugin-auth routes & workflows", () => {
     });
     assert.equal(blockedRes.statusCode, 403);
     assert.match(blockedRes.body, /Registration is currently disabled/);
-
-    await app.close();
-  });
-
-  it("DELETE /users/:id/sessions revokes target user's sessions", async () => {
-    const { app } = await setupTestApp();
-
-    const setupRes = await app.inject({
-      method: "POST",
-      url: "/auth/setup",
-      payload: { email: "admin@example.com", password: "AdminPassword123" },
-    });
-    const adminToken = setupRes.cookies.find((c) => c.name === "token")!.value;
-    const adminCsrf = setupRes.cookies.find((c) => c.name === "csrfToken")!.value;
-
-    const user = await app.inject({
-      method: "POST",
-      url: "/auth/register",
-      payload: { email: "user@example.com", password: "UserPassword123" },
-    });
-    const userObj = JSON.parse(user.body) as { user: { id: string } };
-    const userToken = user.cookies.find((c) => c.name === "token")!.value;
-
-    // User is authenticated
-    const meBefore = await app.inject({
-      method: "GET",
-      url: "/auth/me",
-      cookies: { token: userToken },
-    });
-    assert.equal(meBefore.statusCode, 200);
-
-    // Admin lists user sessions
-    const listRes = await app.inject({
-      method: "GET",
-      url: `/users/${userObj.user.id}/sessions`,
-      cookies: { token: adminToken },
-    });
-    assert.equal(listRes.statusCode, 200);
-    const sessionsList = JSON.parse(listRes.body) as {
-      sessions: Array<{ id: string; status: string }>;
-    };
-    assert.equal(sessionsList.sessions.length, 1);
-    assert.equal(sessionsList.sessions[0]?.status, "active");
-
-    // Admin revokes specific user session
-    const revokeSingleRes = await app.inject({
-      method: "DELETE",
-      url: `/users/${userObj.user.id}/sessions/${sessionsList.sessions[0]!.id}`,
-      cookies: { token: adminToken, csrfToken: adminCsrf },
-      headers: { "x-csrf-token": adminCsrf },
-    });
-    assert.equal(revokeSingleRes.statusCode, 200);
-
-    // User token now rejected with 401
-    const meAfter = await app.inject({
-      method: "GET",
-      url: "/auth/me",
-      cookies: { token: userToken },
-    });
-    assert.equal(meAfter.statusCode, 401);
-
-    // Admin checks history: session is now listed as revoked with admin_revoked
-    const listHistoryRes = await app.inject({
-      method: "GET",
-      url: `/users/${userObj.user.id}/sessions`,
-      cookies: { token: adminToken },
-    });
-    assert.equal(listHistoryRes.statusCode, 200);
-    const historyList = JSON.parse(listHistoryRes.body) as {
-      sessions: Array<{ id: string; status: string; revokeReason?: string }>;
-    };
-    assert.equal(historyList.sessions.length, 1);
-    assert.equal(historyList.sessions[0]?.status, "revoked");
-    assert.equal(historyList.sessions[0]?.revokeReason, "admin_revoked");
 
     await app.close();
   });
@@ -1473,13 +1199,13 @@ describe("plugin-auth routes & workflows", () => {
     });
     assert.equal(beforeScopedRes.statusCode, 200);
 
-    // 5. Primary admin creates a role with empty permissions and downgrades target admin
+    // 5. Primary admin creates a minimal role without user-management rights and downgrades target admin
     const emptyRoleRes = await app.inject({
       method: "POST",
       url: "/roles",
       cookies: { token: adminToken, csrfToken: adminCsrf },
       headers: { "x-csrf-token": adminCsrf },
-      payload: { name: "restricted-guest", permissions: [] },
+      payload: { name: "restricted-guest", permissions: [PERMISSIONS.MEDIA.READ] },
     });
     assert.equal(emptyRoleRes.statusCode, 201);
     const emptyRoleId = (JSON.parse(emptyRoleRes.body) as { role: { id: string } }).role.id;
@@ -1516,6 +1242,265 @@ describe("plugin-auth routes & workflows", () => {
       cookies: { token: targetJwt },
     });
     assert.equal(afterJwtRes.statusCode, 401);
+
+    await app.close();
+  });
+
+  it("adversarial: a non-admin with roles:write and users:write cannot escalate to administrator over HTTP", async () => {
+    const { app } = await setupTestApp();
+
+    const setupRes = await app.inject({
+      method: "POST",
+      url: "/auth/setup",
+      payload: { email: "admin@example.com", password: "AdminPassword123" },
+    });
+    assert.equal(setupRes.statusCode, 201);
+    const adminToken = setupRes.cookies.find((c) => c.name === "token")!.value;
+    const adminCsrf = setupRes.cookies.find((c) => c.name === "csrfToken")!.value;
+    const adminHeaders = { "x-csrf-token": adminCsrf };
+    const adminCookies = { token: adminToken, csrfToken: adminCsrf };
+
+    const managerRoleRes = await app.inject({
+      method: "POST",
+      url: "/roles",
+      cookies: adminCookies,
+      headers: adminHeaders,
+      payload: {
+        name: "role-manager",
+        permissions: [
+          PERMISSIONS.USERS.READ,
+          PERMISSIONS.USERS.WRITE,
+          PERMISSIONS.ROLES.READ,
+          PERMISSIONS.ROLES.WRITE,
+        ],
+      },
+    });
+    assert.equal(managerRoleRes.statusCode, 201);
+    const managerRoleId = (JSON.parse(managerRoleRes.body) as { role: { id: string } }).role.id;
+
+    const managerRes = await app.inject({
+      method: "POST",
+      url: "/users",
+      cookies: adminCookies,
+      headers: adminHeaders,
+      payload: {
+        email: "manager@example.com",
+        password: "ManagerPassword123",
+        roleIds: [managerRoleId],
+      },
+    });
+    assert.equal(managerRes.statusCode, 201);
+    const managerId = (JSON.parse(managerRes.body) as { user: { id: string } }).user.id;
+
+    const loginRes = await app.inject({
+      method: "POST",
+      url: "/auth/login",
+      payload: { email: "manager@example.com", password: "ManagerPassword123" },
+    });
+    assert.equal(loginRes.statusCode, 200);
+    const managerCookies = {
+      token: loginRes.cookies.find((c) => c.name === "token")!.value,
+      csrfToken: loginRes.cookies.find((c) => c.name === "csrfToken")!.value,
+    };
+    const managerHeaders = { "x-csrf-token": managerCookies.csrfToken };
+
+    // The manager cannot add the wildcard to their own role
+    const roleEscalation = await app.inject({
+      method: "PUT",
+      url: `/roles/${managerRoleId}`,
+      cookies: managerCookies,
+      headers: managerHeaders,
+      payload: { permissions: ["*"] },
+    });
+    assert.equal(roleEscalation.statusCode, 403);
+
+    // The manager cannot grant themselves the wildcard directly
+    const selfEscalation = await app.inject({
+      method: "PUT",
+      url: `/users/${managerId}`,
+      cookies: managerCookies,
+      headers: managerHeaders,
+      payload: { permissions: ["*"] },
+    });
+    assert.equal(selfEscalation.statusCode, 403);
+
+    // The manager cannot touch the administrator account
+    const adminList = await app.inject({
+      method: "GET",
+      url: "/users",
+      cookies: managerCookies,
+    });
+    const adminId = (
+      JSON.parse(adminList.body) as { data: { id: string; email: string }[] }
+    ).data.find((u) => u.email === "admin@example.com")!.id;
+    const passwordTakeover = await app.inject({
+      method: "PUT",
+      url: `/users/${adminId}`,
+      cookies: managerCookies,
+      headers: managerHeaders,
+      payload: { password: "TakeoverPassword123" },
+    });
+    assert.equal(passwordTakeover.statusCode, 403);
+
+    const deleteAdmin = await app.inject({
+      method: "DELETE",
+      url: `/users/${adminId}`,
+      cookies: managerCookies,
+      headers: managerHeaders,
+    });
+    assert.equal(deleteAdmin.statusCode, 403);
+
+    const revokeAdminSessions = await app.inject({
+      method: "POST",
+      url: `/users/${adminId}/sessions/revoke-all`,
+      cookies: managerCookies,
+      headers: managerHeaders,
+    });
+    assert.equal(revokeAdminSessions.statusCode, 403);
+
+    // The manager can neither read nor revoke the administrator's API token
+    const adminTokenRes = await app.inject({
+      method: "POST",
+      url: "/auth/tokens",
+      cookies: adminCookies,
+      headers: adminHeaders,
+      payload: { name: "Admin Token" },
+    });
+    assert.equal(adminTokenRes.statusCode, 201);
+    const adminTokenId = (JSON.parse(adminTokenRes.body) as { tokenInfo: { id: string } }).tokenInfo
+      .id;
+
+    const revealAdminToken = await app.inject({
+      method: "GET",
+      url: `/auth/tokens/${adminTokenId}/reveal`,
+      cookies: managerCookies,
+    });
+    assert.equal(revealAdminToken.statusCode, 403);
+
+    const revokeAdminToken = await app.inject({
+      method: "DELETE",
+      url: `/auth/tokens/${adminTokenId}`,
+      cookies: managerCookies,
+      headers: managerHeaders,
+    });
+    assert.equal(revokeAdminToken.statusCode, 403);
+
+    // The owner can still reveal their own token
+    const ownerReveal = await app.inject({
+      method: "GET",
+      url: `/auth/tokens/${adminTokenId}/reveal`,
+      cookies: adminCookies,
+    });
+    assert.equal(ownerReveal.statusCode, 200);
+
+    // The original administrator is untouched and still works
+    const stillAdmin = await app.inject({
+      method: "GET",
+      url: "/users",
+      cookies: { token: adminToken },
+    });
+    assert.equal(stillAdmin.statusCode, 200);
+
+    await app.close();
+  });
+
+  it("admin can revoke all sessions of a compromised user, optionally including API tokens", async () => {
+    const { app } = await setupTestApp();
+
+    const setupRes = await app.inject({
+      method: "POST",
+      url: "/auth/setup",
+      payload: { email: "admin@example.com", password: "AdminPassword123" },
+    });
+    const adminCookies = {
+      token: setupRes.cookies.find((c) => c.name === "token")!.value,
+      csrfToken: setupRes.cookies.find((c) => c.name === "csrfToken")!.value,
+    };
+    const adminHeaders = { "x-csrf-token": adminCookies.csrfToken };
+
+    const victimRes = await app.inject({
+      method: "POST",
+      url: "/users",
+      cookies: adminCookies,
+      headers: adminHeaders,
+      payload: { email: "victim@example.com", password: "VictimPassword123" },
+    });
+    assert.equal(victimRes.statusCode, 201);
+    const victimId = (JSON.parse(victimRes.body) as { user: { id: string } }).user.id;
+
+    const loginVictim = async () => {
+      const res = await app.inject({
+        method: "POST",
+        url: "/auth/login",
+        payload: { email: "victim@example.com", password: "VictimPassword123" },
+      });
+      assert.equal(res.statusCode, 200);
+      return {
+        token: res.cookies.find((c) => c.name === "token")!.value,
+        csrfToken: res.cookies.find((c) => c.name === "csrfToken")!.value,
+      };
+    };
+    const issueApiToken = async (cookies: { token: string; csrfToken: string }) => {
+      const res = await app.inject({
+        method: "POST",
+        url: "/auth/tokens",
+        cookies,
+        headers: { "x-csrf-token": cookies.csrfToken },
+        payload: { name: "Attacker Token" },
+      });
+      assert.equal(res.statusCode, 201);
+      return (JSON.parse(res.body) as { token: string }).token;
+    };
+    const meStatus = async (bearer: string) =>
+      (
+        await app.inject({
+          method: "GET",
+          url: "/auth/me",
+          headers: { authorization: `Bearer ${bearer}` },
+        })
+      ).statusCode;
+
+    // Sessions only: the cookie session dies, the API token keeps working
+    let victimCookies = await loginVictim();
+    let apiToken = await issueApiToken(victimCookies);
+    assert.equal(await meStatus(apiToken), 200);
+
+    const sessionsOnly = await app.inject({
+      method: "POST",
+      url: `/users/${victimId}/sessions/revoke-all`,
+      cookies: adminCookies,
+      headers: adminHeaders,
+    });
+    assert.equal(sessionsOnly.statusCode, 200);
+    assert.equal(
+      (await app.inject({ method: "GET", url: "/auth/me", cookies: victimCookies })).statusCode,
+      401,
+    );
+    assert.equal(await meStatus(apiToken), 200);
+
+    // With revokeApiTokens the token dies as well
+    victimCookies = await loginVictim();
+    apiToken = await issueApiToken(victimCookies);
+    const withTokens = await app.inject({
+      method: "POST",
+      url: `/users/${victimId}/sessions/revoke-all`,
+      cookies: adminCookies,
+      headers: adminHeaders,
+      payload: { revokeApiTokens: true },
+    });
+    assert.equal(withTokens.statusCode, 200);
+    assert.ok((JSON.parse(withTokens.body) as { apiTokensRevoked: number }).apiTokensRevoked >= 1);
+    assert.equal(await meStatus(apiToken), 401);
+
+    // The flag must be a boolean
+    const invalid = await app.inject({
+      method: "POST",
+      url: `/users/${victimId}/sessions/revoke-all`,
+      cookies: adminCookies,
+      headers: adminHeaders,
+      payload: { revokeApiTokens: "yes" },
+    });
+    assert.equal(invalid.statusCode, 400);
 
     await app.close();
   });

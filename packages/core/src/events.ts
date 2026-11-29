@@ -8,6 +8,7 @@ export const EVENTS = {
     ROLE_DELETED: "role.deleted",
     SESSION_REFRESHED: "auth.session.refreshed",
     SESSION_REVOKED: "auth.session.revoked",
+    API_TOKENS_REVOKED: "auth.api_tokens.revoked",
     USER_SUSPENDED: "auth.user.suspended",
     USER_ACTIVATED: "auth.user.activated",
   },

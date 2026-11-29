@@ -208,15 +208,6 @@ export class AuthController {
     return reply.send({ ok: true });
   }
 
-  async revokeAllUserSessions(
-    request: FastifyRequest<{ Params: AuthIdParam }>,
-    reply: FastifyReply,
-  ): Promise<void> {
-    const { id } = request.params;
-    const count = await this.authService.revokeAllUserSessions(id, request.user?.id);
-    return reply.send({ ok: true, count });
-  }
-
   async revokeAllSessions(request: FastifyRequest, reply: FastifyReply): Promise<void> {
     const count = await this.authService.revokeAllSessions(request.user?.id);
     return reply.send({ ok: true, count });

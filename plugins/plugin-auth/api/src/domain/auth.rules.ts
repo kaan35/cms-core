@@ -15,6 +15,18 @@ export { OkResponseSchema };
 export const AuthIdParamSchema = IdParamSchema;
 export type AuthIdParam = IdParam;
 
+// An empty request body reaches the validator as null, which means "sessions only"
+export const RevokeUserSessionsSchema = z
+  .object({ revokeApiTokens: z.boolean().default(false) })
+  .nullish()
+  .transform((body) => body ?? { revokeApiTokens: false });
+export type RevokeUserSessionsInput = z.infer<typeof RevokeUserSessionsSchema>;
+
+export const RevokeUserSessionsResponseSchema = z.object({
+  ok: z.boolean(),
+  apiTokensRevoked: z.number().int().min(0).optional(),
+});
+
 export const UserSessionParamSchema = z.object({
   id: z.string().min(1).max(128),
   sessionId: z.string().min(1).max(128),
@@ -43,13 +55,27 @@ export const ApiTokensQuerySchema = SearchPaginationQuerySchema.extend({
 });
 export type ApiTokensQuery = z.infer<typeof ApiTokensQuerySchema>;
 
+const MAX_PERMISSION_LENGTH = 64;
+const MAX_PERMISSIONS_PER_SUBJECT = 100;
+
+// "*", "namespace:*" or 2-4 colon-separated lowercase segments such as "pages:read:draft"
+const PERMISSION_PATTERN =
+  /^(?:\*|[a-z][a-z0-9_-]*:\*|[a-z][a-z0-9_-]*(?::[a-z][a-z0-9_-]*){1,3})$/;
+
+export const PermissionSchema = z
+  .string()
+  .max(MAX_PERMISSION_LENGTH, `Permission must not exceed ${MAX_PERMISSION_LENGTH} characters`)
+  .regex(PERMISSION_PATTERN, "Permission must be '*', 'namespace:*' or 'namespace:action'");
+
+export const PermissionListSchema = z.array(PermissionSchema).max(MAX_PERMISSIONS_PER_SUBJECT);
+
 export const CreateApiTokenSchema = z.object({
   name: z
     .string()
     .trim()
     .min(1, "Token name must be between 1 and 50 characters")
     .max(50, "Token name must be between 1 and 50 characters"),
-  scopes: z.array(z.string().trim().min(1).max(64)).max(100).optional(),
+  scopes: PermissionListSchema.optional(),
   expiresInDays: z.number().int().min(1).max(3650).optional(),
 });
 export type CreateApiTokenInput = z.infer<typeof CreateApiTokenSchema>;
@@ -125,7 +151,7 @@ export const CreateUserSchema = z.object({
   email: EmailSchema,
   name: z.string().trim().max(128, "Name must not exceed 128 characters").optional(),
   password: PasswordSchema,
-  permissions: z.array(z.string().max(64)).max(100).optional(),
+  permissions: PermissionListSchema.optional(),
   role: z.string().trim().max(64).optional(),
   roleIds: z.array(z.string().max(128)).max(50).default([]),
   status: z.enum(["active", "suspended"]).optional().default("active"),
@@ -135,7 +161,7 @@ export const UpdateUserSchema = z.object({
   email: EmailSchema.optional(),
   name: z.string().trim().max(128, "Name must not exceed 128 characters").optional(),
   password: PasswordSchema.optional(),
-  permissions: z.array(z.string().max(64)).max(100).optional(),
+  permissions: PermissionListSchema.optional(),
   role: z.string().trim().max(64).optional(),
   roleIds: z.array(z.string().max(128)).max(50).optional(),
   status: z.enum(["active", "suspended"]).optional(),
@@ -152,10 +178,7 @@ export const CreateRoleSchema = z.object({
     .trim()
     .min(1, "Role name is required")
     .max(64, "Role name must not exceed 64 characters"),
-  permissions: z
-    .array(z.string().max(64))
-    .min(1, "Role must have at least one permission")
-    .max(100),
+  permissions: PermissionListSchema.min(1, "Role must have at least one permission"),
 });
 
 export const UpdateRoleSchema = z.object({
@@ -166,11 +189,7 @@ export const UpdateRoleSchema = z.object({
     .min(1, "Role name cannot be empty")
     .max(64, "Role name must not exceed 64 characters")
     .optional(),
-  permissions: z
-    .array(z.string().max(64))
-    .min(1, "Role must have at least one permission")
-    .max(100)
-    .optional(),
+  permissions: PermissionListSchema.min(1, "Role must have at least one permission").optional(),
 });
 
 // 5. Auth Settings Schema
@@ -315,22 +334,6 @@ export function validateRegister(input: unknown): RegisterInput {
 
 export function validateSetup(input: unknown): SetupInput {
   return validateWithSchema(SetupSchema, input, "Invalid setup wizard payload");
-}
-
-export function validateCreateUser(input: unknown): CreateUserInput {
-  return validateWithSchema(CreateUserSchema, input, "Invalid user creation payload");
-}
-
-export function validateUpdateUser(input: unknown): UpdateUserInput {
-  return validateWithSchema(UpdateUserSchema, input, "Invalid user update payload");
-}
-
-export function validateCreateRole(input: unknown): CreateRoleInput {
-  return validateWithSchema(CreateRoleSchema, input, "Invalid role creation payload");
-}
-
-export function validateUpdateRole(input: unknown): UpdateRoleInput {
-  return validateWithSchema(UpdateRoleSchema, input, "Invalid role update payload");
 }
 
 export function validateUpdateAuthSettings(input: unknown): UpdateAuthSettingsInput {

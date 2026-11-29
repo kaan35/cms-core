@@ -14,12 +14,16 @@ import {
   type CreateApiTokenInput,
 } from "../domain/auth.rules.js";
 import type { ApiTokenService } from "../services/ApiTokenService.js";
+import type { UserService } from "../services/UserService.js";
+import { requireActor } from "./actor.js";
 
 export class ApiTokenController {
   private readonly apiTokenService: ApiTokenService;
+  private readonly userService: UserService;
 
-  constructor(apiTokenService: ApiTokenService) {
+  constructor(apiTokenService: ApiTokenService, userService: UserService) {
     this.apiTokenService = apiTokenService;
+    this.userService = userService;
   }
 
   async createToken(
@@ -114,7 +118,10 @@ export class ApiTokenController {
       throw new ValidationError("Token ID is required");
     }
 
-    await this.apiTokenService.revokeToken(id, user);
+    const actor = requireActor(request);
+    await this.apiTokenService.revokeToken(id, user, (ownerId) =>
+      this.userService.assertActorCanManage(ownerId, actor),
+    );
     return reply.send({ ok: true });
   }
 

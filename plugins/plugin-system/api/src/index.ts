@@ -25,8 +25,6 @@ export {
   UpdateSettingsSchema,
   validateHexColor,
   validateTheme,
-  validateTogglePlugin,
-  validateUpdateSettings,
 } from "./domain/system.rules.js";
 export type {
   AuditLogQuery,

@@ -10,10 +10,6 @@ export function registerZodValidation(app: FastifyInstance): void {
     if (!(schema instanceof z.ZodType)) {
       throw new Error(`Route ${httpPart ?? "unknown"} schema must be a Zod schema`);
     }
-    if (httpPart === "body") {
-      // Body is validated exactly once by domain service; route schema documents it for OpenAPI
-      return (data) => ({ value: data });
-    }
     return (data) => {
       const result = schema.safeParse(data);
       return result.success

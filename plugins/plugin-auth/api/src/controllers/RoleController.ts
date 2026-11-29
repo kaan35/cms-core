@@ -7,6 +7,7 @@ import type {
   UpdateRoleInput,
 } from "../domain/auth.rules.js";
 import type { RoleService } from "../services/RoleService.js";
+import { requireActor } from "./actor.js";
 
 export class RoleController {
   private readonly roleService: RoleService;
@@ -45,7 +46,7 @@ export class RoleController {
     request: FastifyRequest<{ Body: CreateRoleInput }>,
     reply: FastifyReply,
   ): Promise<void> {
-    const role = await this.roleService.createRole(request.body, request.user?.id);
+    const role = await this.roleService.createRole(request.body, requireActor(request));
     return reply.status(201).send({ role });
   }
 
@@ -54,7 +55,7 @@ export class RoleController {
     reply: FastifyReply,
   ): Promise<void> {
     const { id } = request.params;
-    const role = await this.roleService.updateRole(id, request.body, request.user?.id);
+    const role = await this.roleService.updateRole(id, request.body, requireActor(request));
     return reply.send({ role });
   }
 
@@ -63,7 +64,7 @@ export class RoleController {
     reply: FastifyReply,
   ): Promise<void> {
     const { id } = request.params;
-    await this.roleService.deleteRole(id, request.user?.id);
+    await this.roleService.deleteRole(id, requireActor(request));
     return reply.send({ ok: true });
   }
 }

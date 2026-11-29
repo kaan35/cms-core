@@ -2,6 +2,7 @@ import type { ICache } from "@cms/core";
 import {
   ForbiddenError,
   NotFoundError,
+  PERMISSIONS,
   UnauthorizedError,
   ValidationError,
   buildPaginatedResult,
@@ -12,6 +13,7 @@ import type {
   ApiTokenFilter,
   ApiTokensRepository,
 } from "../repositories/apiTokensRepository.js";
+import { hasPermission } from "../domain/permission.rules.js";
 import { decryptTokenString, encryptTokenString } from "./tokenCipher.js";
 
 const MS_PER_DAY = 86_400_000;
@@ -111,10 +113,9 @@ export class ApiTokenService {
   }
 
   async listUserTokensPaginated(userId: string, page = 1, limit = 20, filter?: ApiTokenFilter) {
-    const targetUserId = filter?.userId || userId;
     const [{ items, total }, stats] = await Promise.all([
-      this.tokensRepo.findPaginatedByUserId(targetUserId, page, limit, filter),
-      this.tokensRepo.getStats(targetUserId),
+      this.tokensRepo.findPaginatedByUserId(userId, page, limit, filter),
+      this.tokensRepo.getStats(userId),
     ]);
     const masked = items.map((t) => ({
       id: t.id,
@@ -130,7 +131,16 @@ export class ApiTokenService {
     return buildPaginatedResult(masked, total, page, limit, stats);
   }
 
-  async revokeToken(id: string, user: AuthenticatedUserContext): Promise<void> {
+  /**
+   * Owners may revoke their own tokens. Revoking another user's token additionally requires
+   * `users:write` and a passing `authorizeForeignOwner` check (target privilege dominance);
+   * without that callback the request is rejected.
+   */
+  async revokeToken(
+    id: string,
+    user: AuthenticatedUserContext,
+    authorizeForeignOwner?: (ownerId: string) => Promise<void>,
+  ): Promise<void> {
     if (user.sessionId?.startsWith("api-token:")) {
       throw new ForbiddenError("API tokens cannot be used to revoke other tokens");
     }
@@ -140,13 +150,11 @@ export class ApiTokenService {
       throw new NotFoundError("API token not found");
     }
 
-    const hasPermission =
-      token.userId === user.id ||
-      user.permissions.includes("*") ||
-      user.permissions.includes("users:write");
-
-    if (!hasPermission) {
-      throw new ForbiddenError("You do not have permission to revoke this token");
+    if (token.userId !== user.id) {
+      if (!authorizeForeignOwner || !hasPermission(user.permissions, PERMISSIONS.USERS.WRITE)) {
+        throw new ForbiddenError("You do not have permission to revoke this token");
+      }
+      await authorizeForeignOwner(token.userId);
     }
 
     await this.tokensRepo.revokeById(id, "user_revoked");
@@ -165,12 +173,8 @@ export class ApiTokenService {
       throw new NotFoundError("API token not found");
     }
 
-    const hasPermission =
-      token.userId === user.id ||
-      user.permissions.includes("*") ||
-      user.permissions.includes("users:write");
-    if (!hasPermission) {
-      throw new ForbiddenError("You do not have permission to view this token");
+    if (token.userId !== user.id) {
+      throw new ForbiddenError("Only the token owner can view this token");
     }
 
     if (!token.encryptedToken || !this.encryptionKey) {

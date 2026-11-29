@@ -324,7 +324,7 @@ describe("plugin-forms routes & workflows", () => {
     const exportErr = JSON.parse(invalidExportRes.body);
     assert.equal(exportErr.code, "VALIDATION_ERROR");
 
-    // 4. Invalid form payload in POST /forms -> 400 with "Invalid form payload"
+    // 4. Invalid form payload in POST /forms -> 400 rejected at the route boundary
     const invalidBodyRes = await app.inject({
       method: "POST",
       url: "/forms",
@@ -337,6 +337,7 @@ describe("plugin-forms routes & workflows", () => {
       },
     });
     assert.equal(invalidBodyRes.statusCode, 400);
-    assert.ok(invalidBodyRes.body.includes("Invalid form payload"));
+    assert.equal(JSON.parse(invalidBodyRes.body).code, "VALIDATION_ERROR");
+    assert.ok(invalidBodyRes.body.includes("Invalid body"));
   });
 });

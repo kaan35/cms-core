@@ -5,13 +5,13 @@ import {
   HookManager,
   SettingsService,
   UnauthorizedError,
-  ValidationError,
   stubLogger,
 } from "@cms/core";
 import { createInMemoryCache, createInMemoryDb } from "@cms/core/testing";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { CreateUserSchema } from "../domain/auth.rules.js";
 import { createAuthenticateMiddleware } from "../middleware/authenticate.js";
 import { ApiTokensRepository } from "../repositories/apiTokensRepository.js";
 import { RolesRepository } from "../repositories/rolesRepository.js";
@@ -23,7 +23,12 @@ import { UsersRepository } from "../repositories/usersRepository.js";
 import { SessionService } from "../sessionService.js";
 import { ApiTokenService } from "./ApiTokenService.js";
 import { AuthService } from "./AuthService.js";
+import type { PermissionActor } from "../domain/privilege.rules.js";
 import { UserService } from "./UserService.js";
+
+const parseCreateUser = (input: unknown) => CreateUserSchema.parse(input);
+const adminActor = (id: string): PermissionActor => ({ id, permissions: ["*"] });
+const TEST_ACTOR = adminActor("test-admin");
 
 interface TestContext {
   db: ReturnType<typeof createInMemoryDb>;
@@ -128,11 +133,14 @@ describe("User Suspension Specifications and Adversarial QA Suite", () => {
     it("creates user with default status active when status is omitted", async () => {
       const { userService, usersRepo } = await setupTestContext();
 
-      const created = await userService.createUser({
-        email: "alice@example.com",
-        password: "Password123",
-        name: "Alice Smith",
-      });
+      const created = await userService.createUser(
+        parseCreateUser({
+          email: "alice@example.com",
+          password: "Password123",
+          name: "Alice Smith",
+        }),
+        TEST_ACTOR,
+      );
 
       assert.equal(created.status, "active");
 
@@ -152,11 +160,14 @@ describe("User Suspension Specifications and Adversarial QA Suite", () => {
     it("creates user with explicit active status", async () => {
       const { userService } = await setupTestContext();
 
-      const created = await userService.createUser({
-        email: "bob@example.com",
-        password: "Password123",
-        status: "active",
-      });
+      const created = await userService.createUser(
+        parseCreateUser({
+          email: "bob@example.com",
+          password: "Password123",
+          status: "active",
+        }),
+        TEST_ACTOR,
+      );
 
       assert.equal(created.status, "active");
     });
@@ -164,11 +175,14 @@ describe("User Suspension Specifications and Adversarial QA Suite", () => {
     it("creates user directly in suspended status when explicitly requested", async () => {
       const { userService } = await setupTestContext();
 
-      const created = await userService.createUser({
-        email: "charlie@example.com",
-        password: "Password123",
-        status: "suspended",
-      });
+      const created = await userService.createUser(
+        parseCreateUser({
+          email: "charlie@example.com",
+          password: "Password123",
+          status: "suspended",
+        }),
+        TEST_ACTOR,
+      );
 
       assert.equal(created.status, "suspended");
       const byId = await userService.getUserById(created.id);
@@ -180,17 +194,23 @@ describe("User Suspension Specifications and Adversarial QA Suite", () => {
     it("suspends user, revokes all user sessions, and emits USER_UPDATED event with status", async () => {
       const { userService, sessionsRepo, sessionService, hooks } = await setupTestContext();
 
-      const user = await userService.createUser({
-        email: "target@example.com",
-        password: "Password123",
-        name: "Target User",
-      });
+      const user = await userService.createUser(
+        parseCreateUser({
+          email: "target@example.com",
+          password: "Password123",
+          name: "Target User",
+        }),
+        TEST_ACTOR,
+      );
 
-      const otherUser = await userService.createUser({
-        email: "other@example.com",
-        password: "Password123",
-        name: "Other User",
-      });
+      const otherUser = await userService.createUser(
+        parseCreateUser({
+          email: "other@example.com",
+          password: "Password123",
+          name: "Other User",
+        }),
+        TEST_ACTOR,
+      );
 
       // Create active sessions for target user
       const targetSession1 = await sessionService.createSession(user.id, ["user:read"]);
@@ -232,7 +252,7 @@ describe("User Suspension Specifications and Adversarial QA Suite", () => {
       });
 
       // Execute suspension
-      const updated = await userService.updateUser(user.id, { status: "suspended" });
+      const updated = await userService.updateUser(user.id, { status: "suspended" }, TEST_ACTOR);
 
       // 1. Verify returned user and persisted state
       assert.equal(updated.status, "suspended");
@@ -281,17 +301,20 @@ describe("User Suspension Specifications and Adversarial QA Suite", () => {
     it("emits standard payload when updateUser is called without suspension", async () => {
       const { userService, hooks } = await setupTestContext();
 
-      const user = await userService.createUser({
-        email: "standard@example.com",
-        password: "Password123",
-      });
+      const user = await userService.createUser(
+        parseCreateUser({
+          email: "standard@example.com",
+          password: "Password123",
+        }),
+        TEST_ACTOR,
+      );
 
       const emittedEvents: Array<{ event: string; payload: unknown }> = [];
       hooks.on(EVENTS.AUTH.USER_UPDATED, async (payload) => {
         emittedEvents.push({ event: EVENTS.AUTH.USER_UPDATED, payload });
       });
 
-      await userService.updateUser(user.id, { name: "Updated Name" }, "admin-actor-id");
+      await userService.updateUser(user.id, { name: "Updated Name" }, adminActor("admin-actor-id"));
 
       assert.equal(emittedEvents.length, 1);
       assert.deepEqual(emittedEvents[0]?.payload, {
@@ -305,12 +328,15 @@ describe("User Suspension Specifications and Adversarial QA Suite", () => {
     it("rejects suspended user login with ForbiddenError when password is correct", async () => {
       const { userService, authService } = await setupTestContext();
 
-      const user = await userService.createUser({
-        email: "suspended.correct@example.com",
-        password: "ValidPassword123",
-      });
+      const user = await userService.createUser(
+        parseCreateUser({
+          email: "suspended.correct@example.com",
+          password: "ValidPassword123",
+        }),
+        TEST_ACTOR,
+      );
 
-      await userService.updateUser(user.id, { status: "suspended" });
+      await userService.updateUser(user.id, { status: "suspended" }, TEST_ACTOR);
 
       await assert.rejects(
         async () => {
@@ -327,12 +353,15 @@ describe("User Suspension Specifications and Adversarial QA Suite", () => {
     it("rejects suspended user login with UnauthorizedError when password is wrong to mitigate timing attack and enumeration", async () => {
       const { userService, authService } = await setupTestContext();
 
-      const user = await userService.createUser({
-        email: "suspended.wrong@example.com",
-        password: "CorrectPassword123",
-      });
+      const user = await userService.createUser(
+        parseCreateUser({
+          email: "suspended.wrong@example.com",
+          password: "CorrectPassword123",
+        }),
+        TEST_ACTOR,
+      );
 
-      await userService.updateUser(user.id, { status: "suspended" });
+      await userService.updateUser(user.id, { status: "suspended" }, TEST_ACTOR);
 
       await assert.rejects(
         async () => {
@@ -367,20 +396,23 @@ describe("User Suspension Specifications and Adversarial QA Suite", () => {
     it("restores login capability when suspended user is reactivated", async () => {
       const { userService, authService } = await setupTestContext();
 
-      const user = await userService.createUser({
-        email: "reactivated@example.com",
-        password: "Password123",
-      });
+      const user = await userService.createUser(
+        parseCreateUser({
+          email: "reactivated@example.com",
+          password: "Password123",
+        }),
+        TEST_ACTOR,
+      );
 
       // Suspend
-      await userService.updateUser(user.id, { status: "suspended" });
+      await userService.updateUser(user.id, { status: "suspended" }, TEST_ACTOR);
       await assert.rejects(
         async () => authService.login("reactivated@example.com", "Password123"),
         ForbiddenError,
       );
 
       // Reactivate
-      const reactivated = await userService.updateUser(user.id, { status: "active" });
+      const reactivated = await userService.updateUser(user.id, { status: "active" }, TEST_ACTOR);
       assert.equal(reactivated.status, "active");
 
       // Login succeeds
@@ -394,10 +426,13 @@ describe("User Suspension Specifications and Adversarial QA Suite", () => {
     it("fails closed with ForbiddenError when suspended user presents valid session token via Authorization header", async () => {
       const { userService, sessionService, authenticate } = await setupTestContext();
 
-      const user = await userService.createUser({
-        email: "header.test@example.com",
-        password: "Password123",
-      });
+      const user = await userService.createUser(
+        parseCreateUser({
+          email: "header.test@example.com",
+          password: "Password123",
+        }),
+        TEST_ACTOR,
+      );
 
       // Create session while active
       const session = await sessionService.createSession(user.id, ["user:read"]);
@@ -408,7 +443,7 @@ describe("User Suspension Specifications and Adversarial QA Suite", () => {
       assert.equal(activeReq.user?.id, user.id);
 
       // Suspend user (this revokes sessions)
-      await userService.updateUser(user.id, { status: "suspended" });
+      await userService.updateUser(user.id, { status: "suspended" }, TEST_ACTOR);
 
       // If the session was revoked, authenticate throws UnauthorizedError;
       // if session survives, it throws ForbiddenError. In both cases, suspended user is blocked.
@@ -430,15 +465,18 @@ describe("User Suspension Specifications and Adversarial QA Suite", () => {
     it("fails closed when suspended user presents revoked session token via cookie", async () => {
       const { userService, sessionService, authenticate } = await setupTestContext();
 
-      const user = await userService.createUser({
-        email: "cookie.test@example.com",
-        password: "Password123",
-      });
+      const user = await userService.createUser(
+        parseCreateUser({
+          email: "cookie.test@example.com",
+          password: "Password123",
+        }),
+        TEST_ACTOR,
+      );
 
       const session = await sessionService.createSession(user.id, ["user:read"]);
 
       // Suspend user (this revokes sessions)
-      await userService.updateUser(user.id, { status: "suspended" });
+      await userService.updateUser(user.id, { status: "suspended" }, TEST_ACTOR);
 
       const cookieReq = makeMockRequest({ cookieToken: session.token });
       await assert.rejects(
@@ -458,13 +496,16 @@ describe("User Suspension Specifications and Adversarial QA Suite", () => {
     it("blocks request even if a session survived or was re-inserted into repository while user is suspended", async () => {
       const { userService, sessionsRepo, sessionService, authenticate } = await setupTestContext();
 
-      const user = await userService.createUser({
-        email: "survived.session@example.com",
-        password: "Password123",
-      });
+      const user = await userService.createUser(
+        parseCreateUser({
+          email: "survived.session@example.com",
+          password: "Password123",
+        }),
+        TEST_ACTOR,
+      );
 
       // Directly mark user as suspended in DB
-      await userService.updateUser(user.id, { status: "suspended" });
+      await userService.updateUser(user.id, { status: "suspended" }, TEST_ACTOR);
 
       // Manually forge/insert a live session for this suspended user
       const forgedSession = await sessionService.createSession(user.id, ["admin"]);
@@ -488,10 +529,13 @@ describe("User Suspension Specifications and Adversarial QA Suite", () => {
     it("permits active user with valid session token", async () => {
       const { userService, sessionService, authenticate } = await setupTestContext();
 
-      const user = await userService.createUser({
-        email: "active.user@example.com",
-        password: "Password123",
-      });
+      const user = await userService.createUser(
+        parseCreateUser({
+          email: "active.user@example.com",
+          password: "Password123",
+        }),
+        TEST_ACTOR,
+      );
 
       const session = await sessionService.createSession(user.id, ["user:read"]);
       const req = makeMockRequest({ token: session.token });
@@ -503,47 +547,27 @@ describe("User Suspension Specifications and Adversarial QA Suite", () => {
   });
 
   describe("Validation & Defensive Invariants", () => {
-    it("rejects invalid status values on user creation", async () => {
-      const { userService } = await setupTestContext();
-
-      await assert.rejects(async () => {
-        await userService.createUser({
-          email: "invalid.status@example.com",
-          password: "Password123",
-          status: "banned" as unknown as "active",
-        });
-      }, ValidationError);
-    });
-
-    it("rejects invalid status values on user update", async () => {
-      const { userService } = await setupTestContext();
-
-      const user = await userService.createUser({
-        email: "valid.user@example.com",
-        password: "Password123",
-      });
-
-      await assert.rejects(async () => {
-        await userService.updateUser(user.id, {
-          status: "archived" as unknown as "active",
-        });
-      }, ValidationError);
-    });
-
     it("does not mutate status when status is omitted from update payload", async () => {
       const { userService } = await setupTestContext();
 
-      const user = await userService.createUser({
-        email: "status.retain@example.com",
-        password: "Password123",
-      });
+      const user = await userService.createUser(
+        parseCreateUser({
+          email: "status.retain@example.com",
+          password: "Password123",
+        }),
+        TEST_ACTOR,
+      );
 
-      await userService.updateUser(user.id, { status: "suspended" });
+      await userService.updateUser(user.id, { status: "suspended" }, TEST_ACTOR);
       const afterSuspend = await userService.getUserById(user.id);
       assert.equal(afterSuspend.status, "suspended");
 
       // Update name only, status must remain suspended
-      const afterNameUpdate = await userService.updateUser(user.id, { name: "New Name" });
+      const afterNameUpdate = await userService.updateUser(
+        user.id,
+        { name: "New Name" },
+        TEST_ACTOR,
+      );
       assert.equal(afterNameUpdate.status, "suspended");
       assert.equal(afterNameUpdate.name, "New Name");
 
@@ -554,10 +578,13 @@ describe("User Suspension Specifications and Adversarial QA Suite", () => {
     it("deleteUser revokes all active API tokens for the user", async () => {
       const { userService, apiTokensRepo } = await setupTestContext();
 
-      const user = await userService.createUser({
-        email: "delete.tokens@example.com",
-        password: "Password123",
-      });
+      const user = await userService.createUser(
+        parseCreateUser({
+          email: "delete.tokens@example.com",
+          password: "Password123",
+        }),
+        TEST_ACTOR,
+      );
 
       const token = await apiTokensRepo.create({
         userId: user.id,
@@ -570,7 +597,7 @@ describe("User Suspension Specifications and Adversarial QA Suite", () => {
 
       assert.strictEqual(token.revokedAt, null);
 
-      await userService.deleteUser(user.id, "admin-caller-id", "admin-caller-id");
+      await userService.deleteUser(user.id, adminActor("admin-caller-id"));
 
       const revokedToken = await apiTokensRepo.findById(token.id);
       assert.ok(revokedToken?.revokedAt);
@@ -582,10 +609,13 @@ describe("User Suspension Specifications and Adversarial QA Suite", () => {
       const { userService, apiTokenService } = await setupTestContext({ cache });
 
       // 1. Suspension Flow:
-      const suspendUser = await userService.createUser({
-        email: "suspend.tokens@example.com",
-        password: "Password123",
-      });
+      const suspendUser = await userService.createUser(
+        parseCreateUser({
+          email: "suspend.tokens@example.com",
+          password: "Password123",
+        }),
+        TEST_ACTOR,
+      );
 
       const { rawToken: suspendRawToken, token: suspendToken } = await apiTokenService.createToken(
         suspendUser.id,
@@ -602,7 +632,7 @@ describe("User Suspension Specifications and Adversarial QA Suite", () => {
       assert.ok(cachedBeforeSuspend, "Token must be cached in Redis cache before suspension");
 
       // Suspend user
-      await userService.updateUser(suspendUser.id, { status: "suspended" });
+      await userService.updateUser(suspendUser.id, { status: "suspended" }, TEST_ACTOR);
 
       // Verify calling apiTokenService.validateToken immediately throws UnauthorizedError
       await assert.rejects(
@@ -624,10 +654,13 @@ describe("User Suspension Specifications and Adversarial QA Suite", () => {
       );
 
       // 2. Deletion Flow:
-      const deleteUser = await userService.createUser({
-        email: "delete.tokens.cache@example.com",
-        password: "Password123",
-      });
+      const deleteUser = await userService.createUser(
+        parseCreateUser({
+          email: "delete.tokens.cache@example.com",
+          password: "Password123",
+        }),
+        TEST_ACTOR,
+      );
 
       const { rawToken: deleteRawToken, token: deleteToken } = await apiTokenService.createToken(
         deleteUser.id,
@@ -644,7 +677,7 @@ describe("User Suspension Specifications and Adversarial QA Suite", () => {
       assert.ok(cachedBeforeDelete, "Token must be cached in Redis cache before deletion");
 
       // Delete user
-      await userService.deleteUser(deleteUser.id, "admin-caller-id", "admin-caller-id");
+      await userService.deleteUser(deleteUser.id, adminActor("admin-caller-id"));
 
       // Verify calling apiTokenService.validateToken immediately throws UnauthorizedError
       await assert.rejects(
@@ -675,24 +708,33 @@ describe("User Suspension Specifications and Adversarial QA Suite", () => {
       assert.ok(userRole);
 
       // Seed 3 users (1 admin, 1 active regular, 1 suspended)
-      await userService.createUser({
-        email: "admin.stats@example.com",
-        password: "Password123",
-        roleIds: [adminRole.id],
-        status: "active",
-      });
-      await userService.createUser({
-        email: "regular.stats@example.com",
-        password: "Password123",
-        roleIds: [userRole.id],
-        status: "active",
-      });
-      await userService.createUser({
-        email: "suspended.stats@example.com",
-        password: "Password123",
-        roleIds: [userRole.id],
-        status: "suspended",
-      });
+      await userService.createUser(
+        parseCreateUser({
+          email: "admin.stats@example.com",
+          password: "Password123",
+          roleIds: [adminRole.id],
+          status: "active",
+        }),
+        TEST_ACTOR,
+      );
+      await userService.createUser(
+        parseCreateUser({
+          email: "regular.stats@example.com",
+          password: "Password123",
+          roleIds: [userRole.id],
+          status: "active",
+        }),
+        TEST_ACTOR,
+      );
+      await userService.createUser(
+        parseCreateUser({
+          email: "suspended.stats@example.com",
+          password: "Password123",
+          roleIds: [userRole.id],
+          status: "suspended",
+        }),
+        TEST_ACTOR,
+      );
 
       // Track if usersRepo.getStats is called
       let getStatsCalled = false;

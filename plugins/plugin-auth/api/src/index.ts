@@ -67,14 +67,10 @@ export {
   UserSingleResponseSchema,
   UsersQuerySchema,
   validateCreateApiToken,
-  validateCreateRole,
-  validateCreateUser,
   validateLogin,
   validateRegister,
   validateSetup,
   validateUpdateAuthSettings,
-  validateUpdateRole,
-  validateUpdateUser,
 } from "./domain/auth.rules.js";
 export type {
   ApiTokensQuery,
@@ -299,7 +295,7 @@ export async function registerAuthPlugin(
   );
   const userController = new UserController(userService, sessionService);
   const roleController = new RoleController(roleService);
-  const apiTokenController = new ApiTokenController(apiTokenService);
+  const apiTokenController = new ApiTokenController(apiTokenService, userService);
 
   const registerRateLimitMax = config.getInt("RATE_LIMIT_REGISTER_MAX", 10);
   const registerRateLimitWindow = config.getOrDefault(

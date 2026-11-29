@@ -2,8 +2,6 @@ import { parsePaginationQuery } from "@cms/core";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import {
   SYSTEM_PERMISSIONS,
-  validateTogglePlugin,
-  validateUpdateSettings,
   type AuditLogQuery,
   type PluginNameParam,
   type TogglePluginInput,
@@ -33,7 +31,7 @@ export class SystemController {
     reply: FastifyReply,
   ): Promise<void> {
     const { name } = request.params;
-    const { enabled } = validateTogglePlugin(request.body);
+    const { enabled } = request.body;
 
     const updated = await this.systemService.togglePlugin(name, enabled, getActorId(request));
     return reply.send({ plugin: updated });
@@ -48,8 +46,7 @@ export class SystemController {
     request: FastifyRequest<{ Body: UpdateSettingsInput }>,
     reply: FastifyReply,
   ): Promise<void> {
-    const validated = validateUpdateSettings(request.body);
-    const updated = await this.systemService.updateSettings(validated, getActorId(request));
+    const updated = await this.systemService.updateSettings(request.body, getActorId(request));
     return reply.send({ settings: updated });
   }
 
